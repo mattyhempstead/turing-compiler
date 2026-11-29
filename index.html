@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f6f2">
+  <meta name="description" content="Compile a Python subset into a Turing machine and explore its tape, states, and transitions in your browser.">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <title>Turing Studio · Compiler playground</title>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="wordmark"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>Turing Studio</div>
+      <button type="button" class="guide-link" id="open-guide"><i data-icon="book"></i>Language guide</button>
+    </div>
+  </header>
+  <main>
+    <section class="intro" aria-labelledby="page-title">
+      <div><h1 id="page-title">Compiler playground</h1>
+        <p>Write Python, compile it to a Turing machine, and watch the tape move.</p></div>
+      <div class="example-control"><label for="examples">Example program</label>
+        <div class="select-wrap example-select"><i data-icon="layers"></i><select id="examples"></select><i data-icon="down"></i></div></div>
+    </section>
+    <div class="workbench">
+      <section class="panel source-panel" aria-labelledby="source-title">
+        <div class="panel-heading"><div class="panel-title"><span class="title-icon"><i data-icon="code"></i></span><h2 id="source-title">Source editor</h2></div>
+          <span class="plain-meta">Python subset</span></div>
+        <div class="file-strip"><i data-icon="file"></i><span id="filename">sum_to_n.py</span></div>
+        <div id="editor"></div>
+        <div id="diagnostic" role="alert" hidden></div>
+        <div class="source-actions">
+          <div class="input-control"><label for="machine-input">Input <code id="param-name">n</code></label>
+            <input id="machine-input" type="text" inputmode="text" value="4" autocomplete="off" spellcheck="false" aria-describedby="input-error"></div>
+          <button id="compile" class="button dark" title="Compile program (Ctrl or Command + Enter)"><i data-icon="compile"></i>Compile</button>
+        </div>
+        <div id="input-error" role="alert" hidden></div>
+      </section>
+      <section class="panel tape-panel" aria-labelledby="tape-title">
+        <div class="panel-heading"><div class="panel-title"><span class="title-icon"><i data-icon="tape"></i></span><h2 id="tape-title">Tape visualizer</h2></div>
+          <span class="status" id="status" role="status"><span></span><b>Compiling</b></span></div>
+        <div class="instrument" aria-label="Turing machine tape">
+          <div class="instrument-heading"><span><i data-icon="wave"></i>TAPE VIEW</span><span id="head-position">HEAD @ 0</span></div>
+          <div class="tape-viewport"><div id="tape" role="list" aria-label="Tape cells"></div></div>
+          <div class="head-pointer"><span></span>READ / WRITE HEAD</div>
+        </div>
+        <dl class="readouts">
+          <div><dt>Current state</dt><dd id="state">—</dd></div>
+          <div><dt>Steps</dt><dd id="steps">0</dd></div>
+          <div><dt>Output</dt><dd id="output">—</dd></div>
+        </dl>
+        <div class="transport">
+          <div class="playback">
+            <button id="run" class="button lime" disabled><i data-icon="play"></i><span>Run</span></button>
+            <button id="step" class="button outline" disabled><i data-icon="step"></i>Step</button>
+            <button id="reset" class="button icon-only" title="Reset tape" aria-label="Reset tape" disabled><i data-icon="reset"></i></button>
+          </div>
+          <div class="speed-control"><label for="speed">Speed</label><div class="select-wrap speed-select"><select id="speed">
+            <option value="0">Slow</option><option value="1" selected>Normal</option><option value="2">Fast</option><option value="3">Turbo</option>
+          </select><i data-icon="down"></i></div></div>
+        </div>
+      </section>
+    </div>
+    <section class="panel inspector" aria-labelledby="inspector-title">
+      <div class="panel-heading"><div class="panel-title"><span class="title-icon"><i data-icon="network"></i></span><h2 id="inspector-title">Machine inspector</h2></div>
+        <button class="button outline export" id="export" disabled><i data-icon="download"></i>Export JSON</button></div>
+      <div class="inspector-nav">
+        <div class="tabs" role="tablist" aria-label="Machine inspector views">
+          <button id="tab-diagram" role="tab" data-tab="diagram" aria-selected="true" aria-controls="inspector-view"><i data-icon="network"></i>State diagram</button>
+          <button id="tab-table" role="tab" data-tab="table" aria-selected="false" aria-controls="inspector-view" tabindex="-1"><i data-icon="table"></i>Transitions</button>
+          <button id="tab-trace" role="tab" data-tab="trace" aria-selected="false" aria-controls="inspector-view" tabindex="-1"><i data-icon="activity"></i>Trace</button>
+        </div>
+        <div class="select-wrap state-select" id="state-select-wrap"><i data-icon="target"></i><select aria-label="Inspect state" id="inspect-state"><option value="">Follow tape head</option></select><i data-icon="down"></i></div>
+      </div>
+      <div id="inspector-view" role="tabpanel" aria-labelledby="tab-diagram"></div>
+      <div class="inspector-foot"><span id="machine-stats">Deterministic single-tape machine</span><span class="diagram-key" id="diagram-key"><i></i>Active state</span></div>
+    </section>
+  </main>
+  <dialog id="guide"><div class="guide-heading"><div class="panel-title"><span class="title-icon"><i data-icon="book"></i></span><h2>Language guide</h2></div>
+    <button class="button icon-only" id="close-guide" aria-label="Close language guide"><i data-icon="close"></i></button></div>
+    <div class="guide-content">
+      <h3>Program structure</h3><p>Write one function named <code>main</code> with one integer parameter and a final <code>return</code>. Set the input beside the Compile button. You can change it after compiling to run the same machine again.</p>
+      <pre>def main(n):
+    total = 0
+    while n &gt; 0:
+        total += n
+        n -= 1
+    return total</pre>
+      <h3>Supported Python</h3><ul><li>Signed decimal integers, variables, parentheses, <code>+</code>, <code>-</code>, <code>+=</code>, and <code>-=</code>.</li>
+      <li>All six integer comparisons, integer truth tests, and <code>True</code> or <code>False</code> conditions.</li><li>Nested <code>if</code>, <code>elif</code>, <code>else</code>, <code>while</code>, and <code>for i in range(stop)</code>. A range evaluates its bound once.</li>
+      <li>Comments and <code>pass</code>. Assign a variable on every path before reading it.</li></ul>
+      <h3>Reading the tape</h3><p>The head reads one symbol, writes one symbol, and moves left, right, or stays. <code>⊢</code> and <code>⊣</code> mark the start and end of working storage. <code>□</code> is blank. Each <code>1</code> or <code>−1</code> is one signed unit of the register named beneath it. Brackets identify internal registers. Dots mark units being copied. Short inputs are easiest to follow.</p>
+      <p>Step advances one transition. The diagram shows neighboring states, the table lists the inspected state's rules, and the trace records the latest 40 moves. Export JSON includes the complete machine and its input and output encoding.</p>
+    </div>
+  </dialog>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
