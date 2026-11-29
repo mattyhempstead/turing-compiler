@@ -1,5 +1,6 @@
 import type { Machine } from './compiler.ts';
-import { displaySymbol } from './inspect.ts';
+import { blockSymbol, displaySymbol } from './inspect.ts';
+import { blockBits } from './binary.ts';
 import type { Frame } from './machine.ts';
 import { setupCellInspection } from './tape-inspection.ts';
 
@@ -10,6 +11,7 @@ const position = (n: number) => number.format(n).replace('-', '−');
 const workColors = ['#d6ad82', '#a4bdde', '#bed38f', '#d6a3a6'];
 
 function ink(m: Machine, id: number) {
+  if (m.binary) return '#9bcbb4';
   if (id <= 2) return '#e2e9d5';
   if (id <= 4) return '#efc575';
   const register = Math.floor((id - 5) / 2);
@@ -31,6 +33,7 @@ export function setupTapeView(root: HTMLElement, requestRadius: (radius: number)
   const viewport = get('.tape-viewport');
   const inspectCell = setupCellInspection(viewport);
   const grid = get('#tape');
+  const strip = get('#block-strip');
   const canvas = get<HTMLCanvasElement>('#tape-overview');
   const ctx = canvas.getContext('2d');
   const zoom = get<HTMLInputElement>('#tape-zoom');
@@ -57,13 +60,31 @@ export function setupTapeView(root: HTMLElement, requestRadius: (radius: number)
       const data = machine && id !== undefined ? displaySymbol(machine, id) : undefined;
       const active = frame?.head === first + i;
       const address = '@' + position(first + i);
-      const contents = data ? ', code ' + id + ', ' + data.label : ', unloaded';
+      const contents = data ? (machine?.binary ? ', bit ' + id : ', code ' + id + ', ' + data.label) : ', unloaded';
       cell.className = 'cell' + (active ? ' active' : '');
       cell.dataset.kind = data?.kind ?? 'blank';
       cell.setAttribute('aria-label', 'Cell ' + address + contents + (active ? ', under head' : ''));
       index.textContent = address;
       code.textContent = id === undefined ? '—' : String(id);
       label.textContent = data?.label ?? '';
+    });
+  }
+
+  function drawBlocks(m: Machine, width: number, blocks: NonNullable<Frame['blocks']>, first: number, count: number) {
+    strip.style.gridTemplateColumns = grid.style.gridTemplateColumns;
+    if (strip.children.length !== blocks.codes.length) {
+      strip.replaceChildren(...blocks.codes.map(() => document.createElement('span')));
+    }
+    blocks.codes.forEach((code, i) => {
+      const block = blocks.first + i, start = block * width;
+      const visible = Math.min(first + count, start + width) - Math.max(first, start);
+      const label = blockSymbol(m, code, block === blocks.rewriting);
+      const item = strip.children[i] as HTMLElement;
+      item.style.gridColumn = 'span ' + visible;
+      item.classList.toggle('continues-left', start < first);
+      item.classList.toggle('continues-right', start + width > first + count);
+      item.dataset.kind = label.kind;
+      item.textContent = blockBits(code, width) + ' · ' + label.label;
     });
   }
 
@@ -124,7 +145,7 @@ export function setupTapeView(root: HTMLElement, requestRadius: (radius: number)
     // An older worker frame may arrive while a wider tape window is on its way.
     if (!width || (frame && frame.cells.length !== count)) return;
     const first = frame?.first ?? -Math.floor(count / 2), last = first + count - 1;
-    const headText = frame ? 'Head @' + position(frame.head) + ' · reads code ' + frame.read : 'Head —';
+    const headText = frame ? 'Head @' + position(frame.head) + ' · reads ' + (machine?.binary ? 'bit ' : 'code ') + frame.read : 'Head —';
     countLabel.textContent = number.format(count) + ' cells';
     firstLabel.textContent = '@' + position(first);
     lastLabel.textContent = '@' + position(last);
@@ -132,11 +153,15 @@ export function setupTapeView(root: HTMLElement, requestRadius: (radius: number)
     const overview = width / count < 31 && !!ctx;
     grid.hidden = overview;
     canvas.hidden = !overview;
+    const grouped = !!machine?.binary && !!frame?.blocks && !overview;
+    viewport.classList.toggle('grouped', grouped);
+    strip.hidden = !grouped;
     if (overview && ctx) {
       drawOverview(ctx, count, first);
       canvas.setAttribute('aria-label', 'Tape overview from cell ' + first + ' to ' + last + '. ' + headText);
     } else {
       drawCells(count, first);
+      if (machine?.binary && frame?.blocks) drawBlocks(machine, machine.binary.width, frame.blocks, first, count);
     }
     inspectCell(machine, frame);
   }

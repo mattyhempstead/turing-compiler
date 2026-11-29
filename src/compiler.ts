@@ -1,5 +1,6 @@
 import { parseProgram, SourceError } from './language.ts';
 import type { Comparison, Expr, Statement, Test } from './language.ts';
+import { toBinary } from './binary.ts';
 
 export const BLANK = 0, LEFT = 1, RIGHT = 2;
 const MARK_POS = 3, MARK_NEG = 4;
@@ -7,11 +8,13 @@ export const positive = (register: number) => 5 + 2 * register;
 export const negative = (register: number) => 6 + 2 * register;
 export type Direction = -1 | 0 | 1;
 export type Rule = [write: number, move: Direction, next: number];
-export type State = { label: string; line: number; rules: (Rule | null)[] };
+export type State = { label: string; line: number; rules: (Rule | null)[]; writingBlock?: true };
+export type TapeMode = 'binary' | 'multi';
 export type Register = { name: string; internal: boolean };
 export type Machine = {
   alphabet: string[]; registers: Register[]; states: State[]; start: number; halt: number;
   input: number; output: number; transitions: number;
+  binary?: { width: number; symbols: string[] };
 };
 type Label = { pc: number };
 type Action =
@@ -171,7 +174,7 @@ function lower(source: string) {
 
 // Each signed unit is a tape symbol identifying its register. All instruction
 // boundaries have the head at the left sentinel. Only the table below executes.
-export function compile(source: string): Machine {
+export function compile(source: string, mode: TapeMode = 'binary'): Machine {
   const { instructions, registers, input, output } = lower(source);
   const alphabet = ['□', '⊢', '⊣', 'mark+', 'mark−',
     ...registers.flatMap((_, i) => ['r' + i + '+', 'r' + i + '−'])];
@@ -259,6 +262,7 @@ export function compile(source: string): Machine {
       }
     }
   }
-  return { alphabet, registers, states, input, output, start: 0, halt: instructions.length - 1,
+  const machine = { alphabet, registers, states, input, output, start: 0, halt: instructions.length - 1,
     transitions: states.reduce((total, s) => total + s.rules.filter(Boolean).length, 0) };
+  return mode === 'binary' ? toBinary(machine) : machine;
 }

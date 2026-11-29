@@ -4,9 +4,9 @@
 
 A static browser playground for compiling a subset of Python into a deterministic, single-tape Turing machine. Edit a program or select an example, set the integer input, and choose **Compile**. **Step** advances one transition. **Run** and **Pause** control playback. Changing the input resets the tape and reuses the compiled machine.
 
-Each tape cell shows its address (`@0`, `@1`, …) above it, its stored symbol code in large type, and the compiler’s meaning below. Open **Symbol key** to see the whole alphabet for the compiled program. Each row shows how many cells on the entire tape currently hold that code and the symbol name used in **Export JSON**.
+**2 symbols** is the default tape alphabet. Every cell stores either `0` (also the blank) or `1`. A bracket groups consecutive bits that together encode one compiler symbol. Hover a bit to see its address, position in the block, and the block’s meaning. **Multi-symbol** recompiles the same source using a distinct tape symbol for every compiler symbol and resets the tape to the selected input.
 
-For **Sum to n**, calling `main(2)` writes `[1] [5] [5] [2]` starting at address `@0`. Codes `1` and `2` mark the boundaries. Each `5` contributes one unit to `n`. Other cells start blank, with code `0`. **Input at start** keeps the original encoding visible while the tape changes. **Output at halt** counts cells with the positive and negative `[return]` codes across the entire tape. Their difference is the returned integer.
+For **Sum to n**, calling `main(2)` writes `0001 0101 0101 0010` starting at `@0`. Spaces separate four-bit blocks for readability. The corresponding multi-symbol tape is `[1] [5] [5] [2]`. The ends mark the boundaries and each middle unit contributes one to `n`. **Input at start** keeps that encoding visible as the tape changes. **Output at halt** subtracts the number of negative return units from the number of positive ones. **Symbol key** shows the live physical symbol counts and the program’s binary block encodings.
 
 **Next transition** shows the rule a single **Step** will execute, using the same read and write codes as the tape and diagram. Use the tape's **−**, **+**, or zoom slider to see between 5 and 2,049 cells centered on the head. Hover or tap a cell to decode it, including at the widest zoom. With the tape focused, the arrow keys inspect adjacent cells and **Home** selects the head. **Auto** fits the cell size to your screen.
 
@@ -36,7 +36,7 @@ For GitHub Pages, enable **Settings → Pages → Build and deployment → Sourc
 
 Write `def main(n):` with one integer parameter and a final integer `return`. The parameter can have another name. The compiler supports signed decimal integers, local variables, addition and subtraction, compound assignments, comparisons, integer truth tests, nested branches and loops, and `for i in range(stop)`. The in-app language guide describes the subset. Diagnostics identify the source line.
 
-The compiler lowers control flow to conditional and unconditional jumps. Integer operations expand to ordinary transitions that read and write tagged unary units on the tape. The program determines the states and alphabet. The input determines only the starting tape. The interactive runner accepts inputs from −100,000 to 100,000. Short inputs work best for visualization.
+The compiler lowers control flow to jumps and integer operations on signed unary units. For a multi-symbol alphabet of size `k`, the binary compiler encodes each symbol in `ceil(log2(k))` bits, most significant first. It generates finite states to read the bits, rewrite the block when needed, and align the head with the destination block. **Step**, the diagram, the trace, and the exported transition table use the selected machine’s physical transitions. The input determines only the starting tape. The interactive runner accepts inputs from −100,000 to 100,000. Short inputs work best for visualization.
 
 ## Verify
 

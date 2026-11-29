@@ -1,12 +1,12 @@
 import { compile } from './compiler.ts';
-import type { Machine } from './compiler.ts';
+import type { Machine, TapeMode } from './compiler.ts';
 import { SourceError } from './language.ts';
 import { Simulator } from './machine.ts';
 import type { Frame } from './machine.ts';
 
 export type Command =
   | { type: 'tape-window'; radius: number }
-  | { type: 'compile'; version: number; source: string; input: number }
+  | { type: 'compile'; version: number; source: string; input: number; mode: TapeMode }
   | { type: 'reset'; version: number; input: number }
   | { type: 'run' | 'speed'; version: number; rate: number }
   | { type: 'step' | 'pause'; version: number };
@@ -54,7 +54,7 @@ self.onmessage = ({ data: cmd }: MessageEvent<Command>) => {
     }
     if (cmd.type === 'compile') {
       stop(); version = cmd.version; sim = undefined; machine = undefined;
-      machine = compile(cmd.source);
+      machine = compile(cmd.source, cmd.mode);
       sim = new Simulator(machine, cmd.input);
       send({ type: 'built', version, machine }); publish();
       return;

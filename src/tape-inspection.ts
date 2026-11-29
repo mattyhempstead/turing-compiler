@@ -1,6 +1,7 @@
 import type { Machine } from './compiler.ts';
 import type { Frame } from './machine.ts';
-import { displaySymbol } from './inspect.ts';
+import { blockSymbol, displaySymbol } from './inspect.ts';
+import { blockBits } from './binary.ts';
 
 export function setupCellInspection(viewport: HTMLElement) {
   const surface = viewport.parentElement!;
@@ -34,16 +35,25 @@ export function setupCellInspection(viewport: HTMLElement) {
     cursor.style.width = 'max(3px, ' + 100 / count + '%)';
     tip.style.setProperty('--cell-x', x);
     address.textContent = 'Address @' + pos.toLocaleString().replace('-', '−') + (pos === frame.head ? ' · under head' : '');
-    symbol.textContent = 'Code ' + id;
+    symbol.textContent = (machine.binary ? 'Bit ' : 'Code ') + id;
     symbol.dataset.kind = cell.kind;
-    label.textContent = cell.label;
-    raw.textContent = 'JSON ' + machine.alphabet[id];
-    meaning.textContent = cell.meaning;
+    if (machine.binary && frame.blocks) {
+      const width = machine.binary.width, block = Math.floor(pos / width), start = block * width;
+      const code = frame.blocks.codes[block - frame.blocks.first];
+      const decoded = blockSymbol(machine, code, block === frame.blocks.rewriting);
+      label.textContent = blockBits(code, width) + ' · ' + decoded.label;
+      raw.textContent = '@' + start + '…@' + (start + width - 1);
+      meaning.textContent = 'Bit ' + (pos - start + 1) + ' of ' + width + '. ' + decoded.meaning;
+    } else {
+      label.textContent = cell.label;
+      raw.textContent = 'JSON ' + machine.alphabet[id];
+      meaning.textContent = cell.meaning;
+    }
     if (tip.hidden) {
       tip.hidden = cursor.hidden = false;
       viewport.setAttribute('aria-describedby', instructions + ' cell-tip');
     }
-    if (readAloud) announce.textContent = address.textContent + '. ' + symbol.textContent + '. ' + cell.label + '. ' + cell.meaning;
+    if (readAloud) announce.textContent = address.textContent + '. ' + symbol.textContent + '. ' + label.textContent + '. ' + meaning.textContent;
   }
 
   function clear() {

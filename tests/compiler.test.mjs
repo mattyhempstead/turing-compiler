@@ -37,13 +37,15 @@ test('the same compiled machines agree with CPython across inputs and branches',
   const expected = JSON.parse(execFileSync('python3', ['-I', '-c', reference],
     { input: JSON.stringify([cases, inputs]), encoding: 'utf8' }));
   for (const [i, source] of cases.entries()) {
-    const machine = compile(source);
-    assert.deepEqual(inputs.map(n => simulate(machine, n)), expected[i], source);
+    for (const mode of ['binary', 'multi']) {
+      const machine = compile(source, mode);
+      assert.deepEqual(inputs.map(n => simulate(machine, n)), expected[i], mode + ' ' + source);
+    }
   }
 });
 
 test('exported rules run in a separate symbol-only tape interpreter', () => {
-  const artifact = JSON.parse(JSON.stringify(exportMachine(compile(examples[0].source))));
+  const artifact = JSON.parse(JSON.stringify(exportMachine(compile(examples[0].source, 'multi'))));
   const delta = new Map(artifact.transitions.map(([q, read, write, move, next]) =>
     [q + ':' + read, { write, move, next }]));
   assert.equal(delta.size, artifact.transitions.length, 'deterministic transition keys');
@@ -85,7 +87,7 @@ test('an infinite loop remains independently steppable, and reset starts cleanly
 });
 
 test('changing tape zoom reveals real cells and preserves the running or halted machine', () => {
-  const m = compile('def main(n):\n    return 0');
+  const m = compile('def main(n):\n    return 0', 'multi');
   const sim = new Simulator(m, -40);
   for (let i = 0; i < 7; i++) sim.step();
   const close = sim.frame(), wide = sim.frame(1024);
@@ -102,8 +104,8 @@ test('changing tape zoom reveals real cells and preserves the running or halted 
 });
 
 test('pages of transitions cover the entire exported table once, in order', () => {
-  for (const example of examples) {
-    const m = compile(example.source);
+  for (const mode of ['binary', 'multi']) for (const example of examples) {
+    const m = compile(example.source, mode);
     const { pages } = inspectorIndex(m);
     const listed = pages.map(start => pageRules(m, start));
     assert.equal(pages.length, Math.ceil(m.transitions / rulesPerPage));
@@ -114,7 +116,7 @@ test('pages of transitions cover the entire exported table once, in order', () =
 });
 
 test('input snapshots and signed return counts describe the actual tape on every step', () => {
-  const m = compile('def main(amount):\n    answer = -amount\n    amount = 0\n    return answer');
+  const m = compile('def main(amount):\n    answer = -amount\n    amount = 0\n    return answer', 'multi');
   for (const input of [-4, 0, 4]) {
     const sim = new Simulator(m, input);
     const initial = sim.frame(8);
@@ -145,7 +147,7 @@ test('input snapshots and signed return counts describe the actual tape on every
 });
 
 test('cell details identify input, return, work, copy marks and boundaries by their symbols', () => {
-  const m = compile('def main(work):\n    total = work\n    return total');
+  const m = compile('def main(work):\n    total = work\n    return total', 'multi');
   const temp = m.registers.findIndex(r => r.internal && r.name === 'work');
   const local = m.registers.findIndex(r => r.name === 'total');
   const meaning = id => displaySymbol(m, id).meaning;
@@ -162,7 +164,7 @@ test('cell details identify input, return, work, copy marks and boundaries by th
 });
 
 test('the symbol key decodes every tape code, including symbols absent at startup', () => {
-  const m = compile(examples[0].source);
+  const m = compile(examples[0].source, 'multi');
   const sim = new Simulator(m, 2);
   assert.deepEqual([0, 1, 2, 3].map(address => sim.read(address)), [1, 5, 5, 2]);
   const labels = ['blank', 'start', 'end', 'mark+', 'mark−', '+1 n', '−1 n',
@@ -178,7 +180,7 @@ test('the symbol key decodes every tape code, including symbols absent at startu
 });
 
 test('the next transition describes the actual write, head movement and state change', () => {
-  const m = compile(examples[0].source), sim = new Simulator(m, 2);
+  const m = compile(examples[0].source, 'multi'), sim = new Simulator(m, 2);
   while (!sim.halted) {
     const before = sim.frame(2), rule = nextTransition(m, before);
     sim.step();

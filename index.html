@@ -19,8 +19,12 @@
     <section class="intro" aria-labelledby="page-title">
       <div><h1 id="page-title">Compiler playground</h1>
         <p>Compile Python to a Turing machine, then press Run to see what <code>main</code> returns.</p></div>
-      <div class="example-control"><label for="examples">Example program</label>
+      <div class="compiler-choices"><div class="example-control"><label for="examples">Example program</label>
         <div class="select-wrap example-select"><i data-icon="layers"></i><select id="examples"></select><i data-icon="down"></i></div></div>
+        <fieldset class="alphabet-choice"><legend>Tape alphabet</legend>
+          <div class="mode-options"><label><input type="radio" name="tape-mode" value="binary" id="binary-mode" checked><span>2 symbols</span></label>
+            <label><input type="radio" name="tape-mode" value="multi" id="multi-mode"><span>Multi-symbol</span></label></div>
+        </fieldset></div>
     </section>
     <div class="workbench">
       <section class="panel source-panel" aria-labelledby="source-title">
@@ -54,6 +58,7 @@
           <div class="tape-surface">
             <div class="tape-viewport" tabindex="0" role="group" aria-label="Inspect tape cells" aria-describedby="tape-hint tape-keys">
               <div id="tape" role="list" aria-label="Tape cells"></div>
+              <div id="block-strip" aria-hidden="true" hidden></div>
               <canvas id="tape-overview" role="img" aria-label="Tape overview" hidden></canvas>
               <div id="cell-cursor" aria-hidden="true" hidden></div>
             </div>
@@ -68,7 +73,7 @@
             </div>
           </div>
         </div>
-        <div class="tape-help"><p id="tape-hint"><code>@</code> marks the address. The large number is the stored code. Its meaning is underneath. Hover or tap a cell for details.</p>
+        <div class="tape-help"><p id="tape-hint">Each cell holds one bit. Hover or tap a bit to decode its block.</p>
           <button type="button" class="alphabet-link" data-open-alphabet aria-haspopup="dialog" aria-controls="alphabet" disabled><i data-icon="book"></i>Symbol key</button></div>
         <span class="sr-only" id="tape-keys">Use the left and right arrow keys to inspect cells. Home returns to the head. Escape closes the cell details.</span>
         <span class="sr-only" role="status" id="cell-announcement"></span>
@@ -136,6 +141,8 @@
       <button class="button icon-only" id="close-alphabet" aria-label="Close symbol key" autofocus><i data-icon="close"></i></button></div>
     <p id="alphabet-description"></p>
     <table class="alphabet-table"><thead><tr><th scope="col">Code</th><th scope="col">Meaning on the tape</th><th scope="col">Cells on tape</th></tr></thead><tbody id="alphabet-rows"></tbody></table>
+    <section id="block-key" hidden><h3>Block encodings</h3><p id="block-description"></p>
+      <table class="alphabet-table"><thead><tr><th scope="col">Bits</th><th scope="col">Meaning</th><th scope="col">Multi-symbol code</th></tr></thead><tbody id="block-rows"></tbody></table></section>
   </dialog>
   <dialog id="guide" aria-label="Language guide"><div class="guide-heading"><div class="panel-title"><span class="title-icon"><i data-icon="book"></i></span><h2>Language guide</h2></div>
     <button class="button icon-only" id="close-guide" aria-label="Close language guide"><i data-icon="close"></i></button></div>
@@ -150,10 +157,11 @@
       <h3>Supported Python</h3><ul><li>Signed decimal integers, variables, parentheses, <code>+</code>, <code>-</code>, <code>+=</code>, and <code>-=</code>.</li>
       <li>All six integer comparisons, integer truth tests, and <code>True</code> or <code>False</code> conditions.</li><li>Nested <code>if</code>, <code>elif</code>, <code>else</code>, <code>while</code>, and <code>for i in range(stop)</code>. A range evaluates its bound once.</li>
       <li>Comments and <code>pass</code>. Assign a variable on every path before reading it.</li></ul>
-      <h3>How numbers use the tape</h3><p>The compiler counts in signed units. With input <code>3</code>, three cells each hold the code for <code>+1</code> of the input parameter. With input <code>-3</code>, three cells hold its negative-unit code. With input <code>0</code>, the two boundaries sit next to each other.</p>
-      <p>The program’s <code>return</code> statement writes signed units tagged <code>[return]</code>. When the machine halts, count those cells across the whole tape. For example, three negative return cells give an output of <code>-3</code>. With no <code>[return]</code> cells, the result is zero.</p>
-      <h3>Reading a machine step</h3><p>The number above each cell, such as <code>@2</code>, is its address. The large number inside is the stored code. In <strong>Sum to n</strong>, code <code>5</code> stands for one positive unit of <code>n</code>. Input <code>2</code> therefore starts as <code>[1] [5] [5] [2]</code>, with codes <code>1</code> and <code>2</code> marking the boundaries. Open the <strong>Symbol key</strong> for the current program’s complete alphabet.</p>
-      <p>A transition uses the current state and the code under the head. It writes a code, moves the head, and enters the next state. A diagram edge labeled <code>5 → 5, R</code> reads code 5, writes code 5, and moves right. <code>L</code> moves left and <code>S</code> keeps the head in place. Hover, tap, or focus the tape and use the arrow keys to inspect a cell.</p>
+      <h3>Choosing a tape alphabet</h3><p><strong>2 symbols</strong> compiles a machine that reads and writes one bit per step. The unwritten tape is all zeros. In <strong>Sum to n</strong>, four consecutive bits encode one boundary, signed unit, or copy mark. The finite states remember the bits as the head reads a block. Programs with more encodings can use wider blocks.</p>
+      <p><strong>Multi-symbol</strong> gives each of those values its own tape symbol. Switching alphabets recompiles the editor contents and restarts with the current input.</p>
+      <h3>How numbers use the tape</h3><p>For <strong>Sum to n</strong>, input <code>2</code> starts as <code>0001 0101 0101 0010</code> in binary mode. The spaces show block boundaries. The first and last blocks mark the ends, and each <code>0101</code> adds one to <code>n</code>. In multi-symbol mode, the same input is <code>[1] [5] [5] [2]</code>. Zero input puts the two boundaries next to each other. Negative inputs use the negative-unit pattern.</p>
+      <p>At halt, count the positive <code>[return]</code> units across the whole tape and subtract the negative ones. Open <strong>Symbol key</strong> to see the encodings assigned to the current program.</p>
+      <h3>Reading a machine step</h3><p>The small number above a cell, such as <code>@2</code>, is its address. The large number inside is its stored symbol. A diagram edge labeled <code>0 → 1, R</code> reads 0, writes 1, and moves one cell right into the next state. <code>L</code> moves left and <code>S</code> keeps the head in place. Hover, tap, or focus the tape and use the arrow keys to inspect a cell.</p>
       <p>Use the tape zoom slider to see up to 2,049 cells around the head. At wide zoom levels, colored bands show written cells. The marker identifies the symbol under the head. Auto restores a comfortable cell size for your screen.</p>
       <p>The inspector counts the states, transition rules, and distinct tape symbols in the compiled machine. The step counter advances each time a rule executes, even if the machine has used that rule before. Open Transitions to browse every rule or select one state. Follow tape head tracks the current state, and Trace shows the latest 40 moves. Export JSON includes the complete machine and its input and output encoding.</p>
     </div>

@@ -1,20 +1,22 @@
 import { LEFT, RIGHT, negative, positive } from './compiler.ts';
 import type { Machine } from './compiler.ts';
-import { displaySymbol } from './inspect.ts';
+import { unitSymbol } from './inspect.ts';
+import { blockBits } from './binary.ts';
 import type { Frame } from './machine.ts';
 
+const encoded = (m: Machine, id: number) => m.binary ? blockBits(id, m.binary.width) : String(id);
 function codeChip(m: Machine, id: number) {
-  const symbol = displaySymbol(m, id);
+  const symbol = unitSymbol(m, id);
   const span = document.createElement('span');
   span.className = 'io-' + symbol.kind;
   const code = document.createElement('b'), label = document.createElement('small');
-  code.textContent = String(id);
+  code.textContent = encoded(m, id);
   label.textContent = symbol.label;
   span.append(code, label);
   return span;
 }
 
-const cellCount = (n: number) => n.toLocaleString() + (n === 1 ? ' cell' : ' cells');
+const quantity = (n: number, unit: string) => n.toLocaleString() + ' ' + unit + (n === 1 ? '' : 's');
 
 export function setupTapeIO(root: HTMLElement) {
   const get = (id: string) => root.querySelector<HTMLElement>('#' + id)!;
@@ -43,6 +45,9 @@ export function setupTapeIO(root: HTMLElement) {
     }
 
     const pos = positive(machine.output), neg = negative(machine.output);
+    const group = machine.binary ? 'block' : 'cell';
+    const prefix = machine.binary ? 'Block ' : 'Code ';
+    const plus = encoded(machine, pos), minus = encoded(machine, neg);
     if (frame.input !== lastArgument || machine !== lastMachine) {
       lastArgument = frame.input; lastMachine = machine;
       const parameter = machine.registers[machine.input].name;
@@ -59,23 +64,25 @@ export function setupTapeIO(root: HTMLElement) {
       }
       preview.push(codeChip(machine, RIGHT));
       encoding.replaceChildren(...preview);
-      const units = count > 5 ? [unit + ' repeated ' + count.toLocaleString() + ' times'] : Array(count).fill(unit);
-      encoding.setAttribute('aria-label', 'Starting tape codes, in order, ' + [LEFT, ...units, RIGHT].join(', '));
+      const word = encoded(machine, unit);
+      const units = count > 5 ? [word + ' repeated ' + count.toLocaleString() + ' times'] : Array(count).fill(word);
+      encoding.setAttribute('aria-label', (machine.binary ? 'Starting bit blocks' : 'Starting tape codes') + ', in order, ' +
+        [encoded(machine, LEFT), ...units, encoded(machine, RIGHT)].join(', '));
       inputDescription.textContent = count === 0
-        ? 'Zero puts the two boundary codes next to each other. The head starts at @0.'
-        : 'Each cell with code ' + unit + ' contributes ' + (frame.input < 0 ? '−1' : '+1') + ' to ' + parameter +
-          '. The head starts at @0 on boundary code ' + LEFT + '.';
-      setText(posCode, 'Code ' + pos);
-      setText(negCode, 'Code ' + neg);
+        ? 'Zero puts the two boundaries next to each other. The head starts at @0.'
+        : 'Each ' + (machine.binary ? word + ' block' : 'cell with code ' + word) + ' contributes ' +
+          (frame.input < 0 ? '−1' : '+1') + ' to ' + parameter + '. The head starts at @0.';
+      setText(posCode, prefix + plus);
+      setText(negCode, prefix + minus);
     }
 
-    setText(posCount, cellCount(frame.positiveReturnCells));
-    setText(negCount, cellCount(frame.negativeReturnCells));
+    setText(posCount, quantity(frame.positiveReturnCells, group));
+    setText(negCount, quantity(frame.negativeReturnCells, group));
     if (!frame.halted) {
-      setText(outputDescription, 'For [return], count cells with code ' + pos + ' as +1 and code ' + neg +
-        ' as −1. At halt, their sum is the result.');
+      setText(outputDescription, 'For [return], count ' + (machine.binary ? 'completed blocks' : 'cells') + ' equal to ' + plus +
+        ' as +1 and ' + minus + ' as −1. At halt, their sum is the result.');
     } else {
-      setText(outputDescription, 'Across the whole tape, cells with code ' + pos + ' count as +1 and code ' + neg +
+      setText(outputDescription, 'Across the whole tape, ' + group + 's equal to ' + plus + ' count as +1 and ' + minus +
         ' as −1. The result is ' + frame.positiveReturnCells.toLocaleString() + ' − ' + frame.negativeReturnCells.toLocaleString() + ' = ' + frame.output + '.');
     }
   };

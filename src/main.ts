@@ -6,9 +6,9 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { bracketMatching, HighlightStyle, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language';
 import { python } from '@codemirror/lang-python';
 import { tags } from '@lezer/highlight';
-import type { Machine } from './compiler.ts';
+import type { Machine, TapeMode } from './compiler.ts';
 import { examples } from './examples.ts';
-import { alphabetRows, inspectorIndex, inspectorView, nextTransition, rulesPerPage } from './inspect.ts';
+import { alphabetRows, blockRows, inspectorIndex, inspectorView, nextTransition, rulesPerPage } from './inspect.ts';
 import type { Tab } from './inspect.ts';
 import { exportMachine } from './machine.ts';
 import type { Frame } from './machine.ts';
@@ -32,9 +32,16 @@ el('close-alphabet').onclick = () => alphabet.close();
 for (const button of alphabetButtons) button.onclick = () => {
   if (!machine) return;
   const size = machine.alphabet.length;
-  el('alphabet-description').textContent = 'Each cell stores one of ' + size + ' codes (0–' + (size - 1) +
-    '). The counts show how many cells hold each code across the whole tape. There are always infinitely many blanks.';
+  el('alphabet-description').textContent = machine.binary
+    ? 'Each cell holds exactly one bit. Zero is the blank symbol. These counts cover the whole tape.'
+    : 'Each cell stores one of ' + size + ' codes (0–' + (size - 1) +
+      '). The counts show how many cells hold each code across the whole tape. There are always infinitely many blanks.';
   alphabetBody.innerHTML = alphabetRows(machine);
+  el('block-key').hidden = !machine.binary;
+  if (machine.binary) {
+    el('block-description').textContent = 'Starting at @0, every ' + machine.binary.width + ' bits encode one multi-symbol cell. Read each block from left to right.';
+    el('block-rows').innerHTML = blockRows(machine);
+  }
   alphabet.showModal();
   showSymbolCounts();
   alphabet.scrollTop = 0;
@@ -51,6 +58,7 @@ let rulePage = 0, tableScope = 'all', diagramScope = '';
 const allStates = new Option('All states', 'all');
 const prevRules = el<HTMLButtonElement>('rules-prev'), nextRules = el<HTMLButtonElement>('rules-next');
 let version = 0, running = false, loadingExample = false, invalidInput = false;
+let mode: TapeMode = 'binary', compileAfterInput = false;
 let phase: 'compiling' | 'dirty' | 'ready' | 'error' = 'compiling';
 let tab: Tab = 'diagram', draft: { source: string; input: string } | undefined;
 let lastInspector = '', lastHighlight = '';
@@ -86,6 +94,7 @@ const editor = new EditorView({
     ])), keymap.of([{ key: 'Mod-Enter', run: () => { compileCurrent(); return true; } }, indentWithTab, ...defaultKeymap, ...historyKeymap]),
     EditorView.updateListener.of(update => {
       if (!update.docChanged || loadingExample) return;
+      compileAfterInput = false;
       draft = { source: update.state.doc.toString(), input: input.value };
       if (!exampleChoice.querySelector('option[value="custom"]')) exampleChoice.add(new Option('Custom program', 'custom'));
       exampleChoice.value = 'custom'; el('filename').textContent = 'program.py';
@@ -118,6 +127,10 @@ function showTotals(m?: Machine) {
   for (const button of alphabetButtons) button.disabled = !m;
   if (!m && alphabet.open) alphabet.close();
   el('machine-stats').textContent = m ? '1 tape · Start q' + m.start + ' · Halt q' + m.halt : 'Deterministic single-tape machine';
+  el('tape-hint').textContent = m?.binary
+    ? 'Each cell holds one bit. Brackets group ' + m.binary.width + ' bits into a block. Hover or tap a bit to decode it.'
+    : mode === 'multi' ? '@ marks the address. The large number is the stored code. Hover or tap a cell for its meaning.'
+    : 'Each cell holds one bit. Hover or tap a bit to decode its block.';
 }
 function showScope() {
   if (tab === 'table') {
@@ -146,8 +159,9 @@ function getInput(): number | undefined {
 function compileCurrent() {
   const n = getInput();
   if (n === undefined) { input.focus(); return; }
+  compileAfterInput = false;
   version++; clearMachine(); clearError(); phase = 'compiling'; mark(0); render();
-  send({ type: 'compile', source: editor.state.doc.toString(), input: n, version });
+  send({ type: 'compile', source: editor.state.doc.toString(), input: n, mode, version });
 }
 function loadExample() {
   const ex = examples[Number(exampleChoice.value)];
@@ -161,12 +175,21 @@ function loadExample() {
 }
 for (const [i, ex] of examples.entries()) exampleChoice.add(new Option(ex.name, String(i)));
 exampleChoice.onchange = loadExample;
+el<HTMLInputElement>('binary-mode').checked = true;
+for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="tape-mode"]')) {
+  radio.onchange = () => {
+    mode = radio.value === 'multi' ? 'multi' : 'binary';
+    if (!invalidInput) { compileCurrent(); return; }
+    version++; clearMachine(); clearError(); phase = 'dirty'; compileAfterInput = true; render();
+  };
+}
 el('compile').onclick = compileCurrent;
 input.oninput = () => {
   const n = getInput();
   frame = undefined;
   running = false;
   if (exampleChoice.value === 'custom' && draft) draft.input = input.value;
+  if (n !== undefined && compileAfterInput) { compileCurrent(); return; }
   if (n === undefined) send({ type: 'pause', version });
   else if (phase === 'ready' || phase === 'compiling') send({ type: 'reset', version, input: n });
   render();
@@ -186,7 +209,7 @@ download.onclick = () => {
   if (!machine) return;
   const blob = new Blob([JSON.stringify(exportMachine(machine), null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob), a = document.createElement('a');
-  a.href = url; a.download = el('filename').textContent!.replace(/\.py$/, '') + '.tm.json';
+  a.href = url; a.download = el('filename').textContent!.replace(/\.py$/, '') + (machine.binary ? '.binary.tm.json' : '.tm.json');
   a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
@@ -285,8 +308,10 @@ worker.onmessage = ({ data }: MessageEvent<Update>) => {
     case 'built':
       machine = data.machine; index = inspectorIndex(machine);
       showTotals(machine);
-      inspectState.replaceChildren(new Option('Follow tape head', ''));
-      for (const [i, state] of machine.states.entries()) inspectState.add(new Option('q' + i + ' · ' + state.label, String(i)));
+      const options = document.createDocumentFragment();
+      options.append(new Option('Follow tape head', ''));
+      for (const [i, state] of machine.states.entries()) options.append(new Option('q' + i + ' · ' + state.label, String(i)));
+      inspectState.replaceChildren(options);
       showScope();
       break;
     case 'frame':

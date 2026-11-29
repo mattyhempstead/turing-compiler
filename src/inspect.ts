@@ -1,5 +1,6 @@
 import type { Machine, Rule } from './compiler.ts';
 import type { Frame } from './machine.ts';
+import { blockBits } from './binary.ts';
 
 export type Tab = 'diagram' | 'table' | 'trace';
 export const rulesPerPage = 25;
@@ -14,7 +15,14 @@ const specialSymbols = [
   { label: 'mark+', kind: 'mark', meaning: 'A positive unit marked while the machine copies it.' },
   { label: 'mark−', kind: 'mark', meaning: 'A negative unit marked while the machine copies it.' }
 ];
+const bits = [
+  { label: 'blank bit', kind: 'blank', meaning: 'Unwritten cells hold 0. Zeros also occur inside encoded values.' },
+  { label: 'set bit', kind: 'bit', meaning: 'Its place in a block determines the value it contributes.' }
+];
 export function displaySymbol(m: Machine, id: number) {
+  return m.binary ? bits[id] : unitSymbol(m, id);
+}
+export function unitSymbol(m: Machine, id: number) {
   if (id < specialSymbols.length) return specialSymbols[id];
   const unit = id - specialSymbols.length;
   const index = Math.floor(unit / 2), reg = m.registers[index];
@@ -26,9 +34,26 @@ export function displaySymbol(m: Machine, id: number) {
   return { label: sign + ' ' + name, kind, meaning: 'Contributes ' + sign + ' to ' + target + '.' };
 }
 
+export function blockSymbol(m: Machine, code: number, rewriting: boolean) {
+  if (rewriting) return { label: 'writing…', kind: 'mark', meaning: 'The head is rewriting this block. Its meaning is available when the write finishes.' };
+  if (m.binary && code >= m.binary.symbols.length) return { label: 'unused', kind: 'blank', meaning: 'This bit pattern has no assigned program meaning.' };
+  return unitSymbol(m, code);
+}
+
+export function blockRows(m: Machine) {
+  if (!m.binary) return '';
+  const { width, symbols } = m.binary;
+  return symbols.map((_, code) => {
+    const s = unitSymbol(m, code);
+    return '<tr><th scope="row">' + blockBits(code, width) + '</th><td><code class="alphabet-label" data-kind="' +
+      s.kind + '">' + escape(s.label) + '</code></td><td>' + code + '</td></tr>';
+  }).join('');
+}
+
 function symbol(m: Machine, id: number) {
   const s = displaySymbol(m, id);
-  return '<span class="rule-symbol" title="' + escape(s.meaning) + '"><b>' + id + '</b> <small>' + escape(s.label) + '</small></span>';
+  const label = m.binary ? '' : ' <small>' + escape(s.label) + '</small>';
+  return '<span class="rule-symbol" title="' + escape(s.meaning) + '"><b>' + id + '</b>' + label + '</span>';
 }
 
 export function alphabetRows(m: Machine) {
@@ -45,7 +70,8 @@ export function nextTransition(m: Machine, f: Frame) {
   const rule = m.states[f.state].rules[f.read];
   if (!rule) return 'There is no rule for q' + f.state + ' reading code ' + f.read + '.';
   const [write, move, next] = rule;
-  return 'In q' + f.state + ', read code ' + f.read + ' → write code ' + write + ', ' +
+  const unit = m.binary ? 'bit ' : 'code ';
+  return 'In q' + f.state + ', read ' + unit + f.read + ' → write ' + unit + write + ', ' +
     ['move left', 'stay in place', 'move right'][move + 1] + ', enter q' + next + '.';
 }
 function edgeCodes(read: number, rule: Rule) {
@@ -133,9 +159,10 @@ function graph(m: Machine, frame: Frame, focus: number, incoming: Map<number, nu
 
 export function inspectorView(m: Machine, f: Frame, tab: Tab, focus: number, index: ReturnType<typeof inspectorIndex>, compact: boolean, page?: number) {
   if (tab === 'diagram') return graph(m, f, focus, index.incoming, compact);
+  const unit = m.binary ? 'bit' : 'code';
   if (tab === 'trace') {
     if (!f.trace.length) return empty('Step or run the machine to see its recent transitions.');
-    return table(['Step', 'State', 'Read code', 'Write code', 'Move', 'Next state'], f.trace.map(t => {
+    return table(['Step', 'State', 'Read ' + unit, 'Write ' + unit, 'Move', 'Next state'], f.trace.map(t => {
       const [write, move, next] = m.states[t.state].rules[t.read] as Rule;
       return { data: [t.step, 'q' + t.state, symbol(m, t.read), symbol(m, write), dir[move + 1], 'q' + next] };
     }));
@@ -147,5 +174,5 @@ export function inspectorView(m: Machine, f: Frame, tab: Tab, focus: number, ind
     return { data: ['q' + state, symbol(m, read), symbol(m, write), dir[move + 1], 'q' + next],
       current: state === f.state && read === f.read };
   });
-  return rows.length ? table(['State', 'Read code', 'Write code', 'Move', 'Next state'], rows) : empty('The machine halts in this state.');
+  return rows.length ? table(['State', 'Read ' + unit, 'Write ' + unit, 'Move', 'Next state'], rows) : empty('The machine halts in this state.');
 }
