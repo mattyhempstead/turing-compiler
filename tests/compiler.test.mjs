@@ -4,7 +4,7 @@ import test from 'node:test';
 import { compile, negative, positive } from '../src/compiler.ts';
 import { Simulator, exportMachine } from '../src/machine.ts';
 import { examples } from '../src/examples.ts';
-import { cellMeaning, displaySymbol, inspectorIndex, pageRules, rulesPerPage } from '../src/inspect.ts';
+import { alphabetRows, displaySymbol, inspectorIndex, nextTransition, pageRules, rulesPerPage } from '../src/inspect.ts';
 
 function simulate(machine, input) {
   const sim = new Simulator(machine, input);
@@ -127,6 +127,7 @@ test('input snapshots and signed return counts describe the actual tape on every
       const f = sim.frame(2);
       const units = [...sim.tape.values()];
       assert.equal(f.input, input);
+      assert.deepEqual(f.symbolCounts, m.alphabet.map((_, id) => id === 0 ? Infinity : units.filter(unit => unit === id).length));
       assert.equal(f.positiveReturnCells, units.filter(id => id === positive(m.output)).length);
       assert.equal(f.negativeReturnCells, units.filter(id => id === negative(m.output)).length);
       if (sim.halted) {
@@ -147,14 +148,44 @@ test('cell details identify input, return, work, copy marks and boundaries by th
   const m = compile('def main(work):\n    total = work\n    return total');
   const temp = m.registers.findIndex(r => r.internal && r.name === 'work');
   const local = m.registers.findIndex(r => r.name === 'total');
+  const meaning = id => displaySymbol(m, id).meaning;
   assert.equal(displaySymbol(m, negative(m.input)).kind, 'input');
-  assert.match(cellMeaning(m, negative(m.input)), /−1 to work, the input parameter/);
-  assert.match(cellMeaning(m, positive(m.output)), /1 to the value returned at halt/);
-  assert.match(cellMeaning(m, negative(temp)), /temporary storage/);
-  assert.match(cellMeaning(m, positive(local)), /program variable total/);
-  assert.match(cellMeaning(m, 0), /Blank/);
-  assert.match(cellMeaning(m, 1), /head starts here/);
-  assert.match(cellMeaning(m, 2), /Right boundary/);
-  assert.match(cellMeaning(m, 3), /positive unit marked/);
-  assert.match(cellMeaning(m, 4), /negative unit marked/);
+  assert.match(meaning(negative(m.input)), /−1 to work, the input parameter/);
+  assert.match(meaning(positive(m.output)), /1 to the value returned at halt/);
+  assert.match(meaning(negative(temp)), /temporary storage/);
+  assert.match(meaning(positive(local)), /program variable total/);
+  assert.match(meaning(0), /Blank/);
+  assert.match(meaning(1), /head starts here/);
+  assert.match(meaning(2), /Right boundary/);
+  assert.match(meaning(3), /positive unit marked/);
+  assert.match(meaning(4), /negative unit marked/);
+});
+
+test('the symbol key decodes every tape code, including symbols absent at startup', () => {
+  const m = compile(examples[0].source);
+  const sim = new Simulator(m, 2);
+  assert.deepEqual([0, 1, 2, 3].map(address => sim.read(address)), [1, 5, 5, 2]);
+  const labels = ['blank', 'start', 'end', 'mark+', 'mark−', '+1 n', '−1 n',
+    '+1 [return]', '−1 [return]', '+1 [work]', '−1 [work]', '+1 total', '−1 total'];
+  assert.deepEqual(m.alphabet.map((_, id) => displaySymbol(m, id).label), labels);
+  const rows = alphabetRows(m).match(/<tr>.*?<\/tr>/g);
+  assert.equal(rows.length, m.alphabet.length);
+  for (const [id, raw] of exportMachine(m).alphabet.entries()) {
+    assert.ok(rows[id].includes('<th scope="row">' + id + '</th>'));
+    assert.ok(rows[id].includes('>' + labels[id] + '</code>'));
+    assert.ok(rows[id].includes('<code>' + raw + '</code>'));
+  }
+});
+
+test('the next transition describes the actual write, head movement and state change', () => {
+  const m = compile(examples[0].source), sim = new Simulator(m, 2);
+  while (!sim.halted) {
+    const before = sim.frame(2), rule = nextTransition(m, before);
+    sim.step();
+    const after = sim.frame(2);
+    const direction = ['move left', 'stay in place', 'move right'][after.head - before.head + 1];
+    assert.equal(rule, 'In q' + before.state + ', read code ' + before.read + ' → write code ' +
+      sim.read(before.head) + ', ' + direction + ', enter q' + after.state + '.');
+  }
+  assert.equal(nextTransition(m, sim.frame()), 'The machine has halted in q' + m.halt + '.');
 });

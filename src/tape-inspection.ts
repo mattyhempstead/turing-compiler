@@ -1,6 +1,6 @@
 import type { Machine } from './compiler.ts';
 import type { Frame } from './machine.ts';
-import { cellMeaning, displaySymbol } from './inspect.ts';
+import { displaySymbol } from './inspect.ts';
 
 export function setupCellInspection(viewport: HTMLElement) {
   const surface = viewport.parentElement!;
@@ -8,6 +8,8 @@ export function setupCellInspection(viewport: HTMLElement) {
   const tip = surface.querySelector<HTMLElement>('#cell-tip')!;
   const address = tip.querySelector<HTMLElement>('#tip-position')!;
   const symbol = tip.querySelector<HTMLElement>('#tip-symbol')!;
+  const label = tip.querySelector<HTMLElement>('#tip-label')!;
+  const raw = tip.querySelector<HTMLElement>('#tip-raw')!;
   const meaning = tip.querySelector<HTMLElement>('#tip-meaning')!;
   const announce = document.getElementById('cell-announcement')!;
   const instructions = viewport.getAttribute('aria-describedby')!;
@@ -20,6 +22,7 @@ export function setupCellInspection(viewport: HTMLElement) {
     if (!machine || !frame || pos === undefined || pos < frame.first || pos >= frame.first + count) {
       if (!tip.hidden) {
         tip.hidden = cursor.hidden = true;
+        announce.textContent = '';
         viewport.setAttribute('aria-describedby', instructions);
       }
       return;
@@ -30,15 +33,17 @@ export function setupCellInspection(viewport: HTMLElement) {
     cursor.style.left = x;
     cursor.style.width = 'max(3px, ' + 100 / count + '%)';
     tip.style.setProperty('--cell-x', x);
-    address.textContent = 'Cell ' + pos.toLocaleString() + (pos === frame.head ? ' · under head' : '');
-    symbol.textContent = cell.glyph + (cell.name ? ' ' + cell.name : '');
+    address.textContent = 'Address @' + pos.toLocaleString().replace('-', '−') + (pos === frame.head ? ' · under head' : '');
+    symbol.textContent = 'Code ' + id;
     symbol.dataset.kind = cell.kind;
-    meaning.textContent = cellMeaning(machine, id);
+    label.textContent = cell.label;
+    raw.textContent = 'JSON ' + machine.alphabet[id];
+    meaning.textContent = cell.meaning;
     if (tip.hidden) {
       tip.hidden = cursor.hidden = false;
       viewport.setAttribute('aria-describedby', instructions + ' cell-tip');
     }
-    if (readAloud) announce.textContent = address.textContent + '. ' + symbol.textContent + '. ' + meaning.textContent;
+    if (readAloud) announce.textContent = address.textContent + '. ' + symbol.textContent + '. ' + cell.label + '. ' + cell.meaning;
   }
 
   function clear() {

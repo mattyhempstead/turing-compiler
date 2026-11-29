@@ -58,16 +58,18 @@
               <div id="cell-cursor" aria-hidden="true" hidden></div>
             </div>
             <div class="tape-axis"><span id="tape-first" title="First visible cell"></span>
-              <div class="head-pointer"><i aria-hidden="true"></i><span id="head-position">Head @ 0</span></div>
+              <div class="head-pointer"><i aria-hidden="true"></i><span id="head-position">Head —</span></div>
               <span id="tape-last" title="Last visible cell"></span>
             </div>
             <div id="cell-tip" role="tooltip" hidden>
               <div class="tip-heading"><strong id="tip-position"></strong><code id="tip-symbol"></code></div>
+              <div class="tip-labels"><code id="tip-label"></code><small id="tip-raw"></small></div>
               <span id="tip-meaning"></span>
             </div>
           </div>
         </div>
-        <p class="tape-hint" id="tape-hint">Hover or tap a cell to see what it holds.</p>
+        <div class="tape-help"><p id="tape-hint"><code>@</code> marks the address. The large number is the stored code. Its meaning is underneath. Hover or tap a cell for details.</p>
+          <button type="button" class="alphabet-link" data-open-alphabet aria-haspopup="dialog" aria-controls="alphabet" disabled><i data-icon="book"></i>Symbol key</button></div>
         <span class="sr-only" id="tape-keys">Use the left and right arrow keys to inspect cells. Home returns to the head. Escape closes the cell details.</span>
         <span class="sr-only" role="status" id="cell-announcement"></span>
         <dl class="readouts">
@@ -84,17 +86,19 @@
             <option value="0">Slow</option><option value="1" selected>Normal</option><option value="2">Fast</option><option value="3">Turbo</option>
           </select><i data-icon="down"></i></div></div>
         </div>
+        <div class="next-rule"><h3>Next transition</h3><span id="next-rule">Waiting for the machine.</span></div>
         <div class="tape-io" role="group" aria-label="How input and output use the tape">
           <section class="io-side" aria-labelledby="input-title">
             <div class="io-heading"><h3 id="input-title"><i class="io-key input-key" aria-hidden="true"></i>Input at start</h3><code id="input-binding"></code></div>
-            <div class="io-chips" id="input-encoding" aria-hidden="true"></div>
+            <div class="io-chips" id="input-encoding" role="img" aria-label="Starting tape codes" hidden></div>
             <p id="input-description">Compile a program to load its input.</p>
           </section>
           <section class="io-side" aria-labelledby="output-title">
             <div class="io-heading"><h3 id="output-title"><i class="io-key return-key" aria-hidden="true"></i>Output at halt</h3>
               <div class="result-readout"><code id="result-call"></code><output id="output" aria-labelledby="output-title">Pending</output></div></div>
             <div class="io-chips return-counts" id="return-counts" hidden>
-              <span class="io-term"><b id="positive-count">0</b> positive</span><span>−</span><span class="io-term"><b id="negative-count">0</b> negative</span>
+              <span class="io-term"><code id="positive-code"></code><span id="positive-count"></span></span>
+              <span class="io-term"><code id="negative-code"></code><span id="negative-count"></span></span>
             </div>
             <p id="output-description">Run to the end to read the result.</p>
           </section>
@@ -106,7 +110,7 @@
         <dl class="machine-totals" aria-label="Compiled machine totals">
           <div><dt>States</dt><dd id="total-states">—</dd></div>
           <div><dt>Transitions</dt><dd id="total-transitions">—</dd></div>
-          <div><dt>Tape symbols</dt><dd id="total-symbols">—</dd></div>
+          <div><dt><button type="button" class="metric-link" data-open-alphabet aria-haspopup="dialog" aria-controls="alphabet" disabled>Tape symbols</button></dt><dd id="total-symbols">—</dd></div>
         </dl>
         <div class="inspector-nav">
           <div class="tabs" role="tablist" aria-label="Machine inspector views">
@@ -117,7 +121,7 @@
           <div class="select-wrap state-select" id="state-select-wrap"><i data-icon="target"></i><select aria-label="Inspect state" id="inspect-state"><option value="">Follow tape head</option></select><i data-icon="down"></i></div>
         </div>
         <div id="inspector-view" role="tabpanel" aria-labelledby="tab-diagram"></div>
-        <div class="inspector-foot"><span id="machine-stats">Deterministic single-tape machine</span><span class="diagram-key" id="diagram-key"><i></i>Active state</span>
+        <div class="inspector-foot"><span id="machine-stats">Deterministic single-tape machine</span><span class="diagram-legend" id="diagram-key"><span>Read → write, move</span><span class="diagram-key"><i></i>Active state</span></span>
           <div class="rule-pager" id="rule-pager" hidden>
             <button type="button" id="rules-prev" aria-label="Previous page of transitions" title="Previous transitions">‹</button>
             <span id="rules-range" aria-live="polite"></span>
@@ -127,7 +131,13 @@
       </section>
     </div>
   </main>
-  <dialog id="guide"><div class="guide-heading"><div class="panel-title"><span class="title-icon"><i data-icon="book"></i></span><h2>Language guide</h2></div>
+  <dialog id="alphabet" aria-labelledby="alphabet-title" aria-describedby="alphabet-description">
+    <div class="guide-heading"><div class="panel-title"><span class="title-icon"><i data-icon="tape"></i></span><h2 id="alphabet-title">Tape alphabet</h2></div>
+      <button class="button icon-only" id="close-alphabet" aria-label="Close symbol key" autofocus><i data-icon="close"></i></button></div>
+    <p id="alphabet-description"></p>
+    <table class="alphabet-table"><thead><tr><th scope="col">Code</th><th scope="col">Meaning on the tape</th><th scope="col">Cells on tape</th></tr></thead><tbody id="alphabet-rows"></tbody></table>
+  </dialog>
+  <dialog id="guide" aria-label="Language guide"><div class="guide-heading"><div class="panel-title"><span class="title-icon"><i data-icon="book"></i></span><h2>Language guide</h2></div>
     <button class="button icon-only" id="close-guide" aria-label="Close language guide"><i data-icon="close"></i></button></div>
     <div class="guide-content">
       <h3>Program structure</h3><p>Write one function named <code>main</code> with one integer parameter and a final <code>return</code>. Set the input beside the Compile button. You can change it after compiling to run the same machine again.</p>
@@ -140,9 +150,10 @@
       <h3>Supported Python</h3><ul><li>Signed decimal integers, variables, parentheses, <code>+</code>, <code>-</code>, <code>+=</code>, and <code>-=</code>.</li>
       <li>All six integer comparisons, integer truth tests, and <code>True</code> or <code>False</code> conditions.</li><li>Nested <code>if</code>, <code>elif</code>, <code>else</code>, <code>while</code>, and <code>for i in range(stop)</code>. A range evaluates its bound once.</li>
       <li>Comments and <code>pass</code>. Assign a variable on every path before reading it.</li></ul>
-      <h3>How numbers use the tape</h3><p>Calling <code>main(3)</code> puts three <code>1</code> cells between <code>⊢</code> and <code>⊣</code>. They carry the name of the input parameter. With <code>main(-3)</code> the three cells hold <code>−1</code>. With <code>main(0)</code> the markers start next to each other.</p>
+      <h3>How numbers use the tape</h3><p>The compiler counts in signed units. With input <code>3</code>, three cells each hold the code for <code>+1</code> of the input parameter. With input <code>-3</code>, three cells hold its negative-unit code. With input <code>0</code>, the two boundaries sit next to each other.</p>
       <p>The program’s <code>return</code> statement writes signed units tagged <code>[return]</code>. When the machine halts, count those cells across the whole tape. For example, three negative return cells give an output of <code>-3</code>. With no <code>[return]</code> cells, the result is zero.</p>
-      <h3>Reading the tape</h3><p>The head reads one symbol, writes one symbol, and moves left, right, or stays. <code>⊢</code> and <code>⊣</code> mark the start and end of working storage. <code>□</code> is blank. Brackets identify internal registers. Dots mark units being copied. Hover, tap, or focus the tape and use the arrow keys to inspect a cell.</p>
+      <h3>Reading a machine step</h3><p>The number above each cell, such as <code>@2</code>, is its address. The large number inside is the stored code. In <strong>Sum to n</strong>, code <code>5</code> stands for one positive unit of <code>n</code>. Input <code>2</code> therefore starts as <code>[1] [5] [5] [2]</code>, with codes <code>1</code> and <code>2</code> marking the boundaries. Open the <strong>Symbol key</strong> for the current program’s complete alphabet.</p>
+      <p>A transition uses the current state and the code under the head. It writes a code, moves the head, and enters the next state. A diagram edge labeled <code>5 → 5, R</code> reads code 5, writes code 5, and moves right. <code>L</code> moves left and <code>S</code> keeps the head in place. Hover, tap, or focus the tape and use the arrow keys to inspect a cell.</p>
       <p>Use the tape zoom slider to see up to 2,049 cells around the head. At wide zoom levels, colored bands show written cells. The marker identifies the symbol under the head. Auto restores a comfortable cell size for your screen.</p>
       <p>The inspector counts the states, transition rules, and distinct tape symbols in the compiled machine. The step counter advances each time a rule executes, even if the machine has used that rule before. Open Transitions to browse every rule or select one state. Follow tape head tracks the current state, and Trace shows the latest 40 moves. Export JSON includes the complete machine and its input and output encoding.</p>
     </div>

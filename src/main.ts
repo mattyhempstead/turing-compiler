@@ -8,7 +8,7 @@ import { python } from '@codemirror/lang-python';
 import { tags } from '@lezer/highlight';
 import type { Machine } from './compiler.ts';
 import { examples } from './examples.ts';
-import { inspectorIndex, inspectorView, rulesPerPage } from './inspect.ts';
+import { alphabetRows, inspectorIndex, inspectorView, nextTransition, rulesPerPage } from './inspect.ts';
 import type { Tab } from './inspect.ts';
 import { exportMachine } from './machine.ts';
 import type { Frame } from './machine.ts';
@@ -23,13 +23,27 @@ const exampleChoice = el<HTMLSelectElement>('examples'), input = el<HTMLInputEle
 const run = el<HTMLButtonElement>('run'), step = el<HTMLButtonElement>('step'), reset = el<HTMLButtonElement>('reset');
 const download = el<HTMLButtonElement>('export'), speed = el<HTMLSelectElement>('speed');
 const inspectState = el<HTMLSelectElement>('inspect-state'), inspector = el('inspector-view');
-const guide = el<HTMLDialogElement>('guide');
+const guide = el<HTMLDialogElement>('guide'), alphabet = el<HTMLDialogElement>('alphabet');
+const alphabetBody = el<HTMLTableSectionElement>('alphabet-rows');
+const alphabetButtons = document.querySelectorAll<HTMLButtonElement>('[data-open-alphabet]');
 el('open-guide').onclick = () => guide.showModal();
 el('close-guide').onclick = () => guide.close();
-guide.addEventListener('click', e => { if (e.target === guide) {
-  const b = guide.getBoundingClientRect();
-  if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom) guide.close();
-} });
+el('close-alphabet').onclick = () => alphabet.close();
+for (const button of alphabetButtons) button.onclick = () => {
+  if (!machine) return;
+  const size = machine.alphabet.length;
+  el('alphabet-description').textContent = 'Each cell stores one of ' + size + ' codes (0–' + (size - 1) +
+    '). The counts show how many cells hold each code across the whole tape. There are always infinitely many blanks.';
+  alphabetBody.innerHTML = alphabetRows(machine);
+  alphabet.showModal();
+  showSymbolCounts();
+  alphabet.scrollTop = 0;
+};
+for (const dialog of [guide, alphabet]) dialog.addEventListener('click', e => {
+  if (e.target !== dialog) return;
+  const b = dialog.getBoundingClientRect();
+  if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom) dialog.close();
+});
 
 let machine: Machine | undefined, frame: Frame | undefined;
 let index: ReturnType<typeof inspectorIndex> | undefined;
@@ -88,10 +102,21 @@ function mark(n: number, error = false) {
   editor.dispatch({ effects: highlightLine.of({ n, error }) });
 }
 function clearError() { el('diagnostic').hidden = true; el('diagnostic').textContent = ''; }
+function showSymbolCounts() {
+  if (!alphabet.open) return;
+  for (const row of alphabetBody.rows) {
+    const count = frame?.symbolCounts[row.sectionRowIndex];
+    const text = count === Infinity ? '∞' : count?.toLocaleString() ?? '—';
+    const cell = row.cells[2];
+    if (cell.textContent !== text) cell.textContent = text;
+  }
+}
 function showTotals(m?: Machine) {
   el('total-states').textContent = m?.states.length.toLocaleString() ?? '—';
   el('total-transitions').textContent = m?.transitions.toLocaleString() ?? '—';
   el('total-symbols').textContent = m?.alphabet.length.toLocaleString() ?? '—';
+  for (const button of alphabetButtons) button.disabled = !m;
+  if (!m && alphabet.open) alphabet.close();
   el('machine-stats').textContent = m ? '1 tape · Start q' + m.start + ' · Halt q' + m.halt : 'Deterministic single-tape machine';
 }
 function showScope() {
@@ -247,9 +272,12 @@ function render() {
   el('steps').textContent = (frame?.steps ?? 0).toLocaleString();
   const emptyMessage = invalidInput ? 'Enter a valid whole number to load the tape.'
     : phase === 'dirty' || phase === 'error' ? 'Compile the program to see its starting tape.' : 'Preparing the starting tape…';
+  const rule = el('next-rule');
+  const ruleText = machine && frame ? nextTransition(machine, frame) : '—';
+  if (rule.textContent !== ruleText) rule.textContent = ruleText;
   drawIO(machine, frame, emptyMessage);
   if (frame && machine) mark(machine.states[frame.state].line);
-  drawTape(machine, frame); drawInspector();
+  drawTape(machine, frame); drawInspector(); showSymbolCounts();
 }
 worker.onmessage = ({ data }: MessageEvent<Update>) => {
   if (version !== data.version) return;

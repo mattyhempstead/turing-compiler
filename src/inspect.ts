@@ -6,30 +6,50 @@ export const rulesPerPage = 25;
 type RulePosition = { state: number; read: number };
 export const escape = (s: string) => s.replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]!);
 const dir = ['Left', 'Stay', 'Right'];
+const moveLetter = ['L', 'S', 'R'];
+const specialSymbols = [
+  { label: 'blank', kind: 'blank', meaning: 'Blank cell. It holds no units.' },
+  { label: 'start', kind: 'boundary', meaning: 'Left boundary of working storage. The head starts here.' },
+  { label: 'end', kind: 'boundary', meaning: 'Right boundary of working storage. It moves as the machine makes room.' },
+  { label: 'mark+', kind: 'mark', meaning: 'A positive unit marked while the machine copies it.' },
+  { label: 'mark−', kind: 'mark', meaning: 'A negative unit marked while the machine copies it.' }
+];
 export function displaySymbol(m: Machine, id: number) {
-  if (id < 5) return { glyph: ['□', '⊢', '⊣', '·', '·'][id], name: ['', '', '', 'mark+', 'mark−'][id],
-    kind: id === 0 ? 'blank' : id < 3 ? 'boundary' : 'mark' };
-  const index = Math.floor((id - 5) / 2), reg = m.registers[index];
-  return { glyph: (id - 5) % 2 === 0 ? '1' : '−1', name: reg.internal ? '[' + reg.name + ']' : reg.name,
-    kind: index === m.input ? 'input' : index === m.output ? 'return' : reg.internal ? 'temporary' : 'local' };
+  if (id < specialSymbols.length) return specialSymbols[id];
+  const unit = id - specialSymbols.length;
+  const index = Math.floor(unit / 2), reg = m.registers[index];
+  const name = reg.internal ? '[' + reg.name + ']' : reg.name;
+  const sign = unit % 2 === 0 ? '+1' : '−1';
+  const kind = index === m.input ? 'input' : index === m.output ? 'return' : reg.internal ? 'temporary' : 'local';
+  const target = { input: name + ', the input parameter', return: 'the value returned at halt',
+    temporary: name + ', temporary storage used while the program runs', local: 'the program variable ' + name }[kind];
+  return { label: sign + ' ' + name, kind, meaning: 'Contributes ' + sign + ' to ' + target + '.' };
 }
 
-export function cellMeaning(m: Machine, id: number) {
-  const { glyph, name, kind } = displaySymbol(m, id);
-  switch (kind) {
-    case 'blank': return 'Blank cell. It holds no units.';
-    case 'boundary': return id === 1 ? 'Left boundary of working storage. The head starts here.'
-      : 'Right boundary of working storage. It moves as the machine makes room.';
-    case 'mark': return 'A ' + (id === 3 ? 'positive' : 'negative') + ' unit marked while the machine copies it.';
-    case 'input': return 'Contributes ' + glyph + ' to ' + name + ', the input parameter.';
-    case 'return': return 'Contributes ' + glyph + ' to the value returned at halt.';
-    case 'temporary': return 'Contributes ' + glyph + ' to ' + name + ', temporary storage used while the program runs.';
-    default: return 'Contributes ' + glyph + ' to the program variable ' + name + '.';
-  }
-}
 function symbol(m: Machine, id: number) {
-  const { glyph, name } = displaySymbol(m, id);
-  return escape(name ? glyph + ' ' + name : glyph);
+  const s = displaySymbol(m, id);
+  return '<span class="rule-symbol" title="' + escape(s.meaning) + '"><b>' + id + '</b> <small>' + escape(s.label) + '</small></span>';
+}
+
+export function alphabetRows(m: Machine) {
+  return m.alphabet.map((raw, code) => {
+    const s = displaySymbol(m, code);
+    return '<tr><th scope="row">' + code + '</th><td><code class="alphabet-label" data-kind="' + s.kind + '">' + escape(s.label) +
+      '</code> <small>JSON <code>' + escape(raw) + '</code></small><span>' + escape(s.meaning) +
+      '</span></td><td class="symbol-count">—</td></tr>';
+  }).join('');
+}
+
+export function nextTransition(m: Machine, f: Frame) {
+  if (f.halted) return 'The machine has halted in q' + f.state + '.';
+  const rule = m.states[f.state].rules[f.read];
+  if (!rule) return 'There is no rule for q' + f.state + ' reading code ' + f.read + '.';
+  const [write, move, next] = rule;
+  return 'In q' + f.state + ', read code ' + f.read + ' → write code ' + write + ', ' +
+    ['move left', 'stay in place', 'move right'][move + 1] + ', enter q' + next + '.';
+}
+function edgeCodes(read: number, rule: Rule) {
+  return read + ' → ' + rule[0] + ', ' + moveLetter[rule[1] + 1];
 }
 function table(headers: string[], rows: { data: (number | string)[]; current?: boolean }[]) {
   return '<table class="rules"><thead><tr>' + headers.map(h => '<th scope="col">' + h + '</th>').join('') +
@@ -78,7 +98,7 @@ function graph(m: Machine, frame: Frame, focus: number, incoming: Map<number, nu
   function edgeLabel(reads: number[]) {
     const selected = focus === frame.state && reads.includes(frame.read) ? frame.read : reads[0];
     const r = s.rules[selected]!;
-    return symbol(m, selected) + ' / ' + ['L', 'S', 'R'][r[1] + 1] + (reads.length > 1 ? ' +' + (reads.length - 1) : '');
+    return edgeCodes(selected, r) + (reads.length > 1 ? ' +' + (reads.length - 1) : '');
   }
   const highlighted = focus === frame.state ? s.rules[frame.read]?.[2] : undefined;
   const ordered = [...exits.keys()].filter(id => id !== focus).sort((a,b) => Number(b === highlighted) - Number(a === highlighted));
@@ -93,7 +113,7 @@ function graph(m: Machine, frame: Frame, focus: number, incoming: Map<number, nu
   if (previous !== undefined) {
     nodes += node(previous, leftX, cy, 24);
     const read = lastEntry?.read ?? incoming[focus].get(previous)!;
-    edges += edge(`M${leftX + 26} 93 H${cx - 36}`, symbol(m, read), incomingLabelX, 83);
+    edges += edge(`M${leftX + 26} 93 H${cx - 36}`, edgeCodes(read, m.states[previous].rules[read]!), incomingLabelX, 83);
   } else if (focus === m.start) {
     nodes += `<circle class="origin" cx="${leftX}" cy="93" r="5"/><text class="node-name" x="${leftX}" y="121" text-anchor="middle">Start</text>`;
     edges += edge(`M${leftX + 6} 93 H${cx - 36}`, '', incomingLabelX, 82);
@@ -115,7 +135,7 @@ export function inspectorView(m: Machine, f: Frame, tab: Tab, focus: number, ind
   if (tab === 'diagram') return graph(m, f, focus, index.incoming, compact);
   if (tab === 'trace') {
     if (!f.trace.length) return empty('Step or run the machine to see its recent transitions.');
-    return table(['Step', 'State', 'Read', 'Write', 'Move', 'Next state'], f.trace.map(t => {
+    return table(['Step', 'State', 'Read code', 'Write code', 'Move', 'Next state'], f.trace.map(t => {
       const [write, move, next] = m.states[t.state].rules[t.read] as Rule;
       return { data: [t.step, 'q' + t.state, symbol(m, t.read), symbol(m, write), dir[move + 1], 'q' + next] };
     }));
@@ -127,5 +147,5 @@ export function inspectorView(m: Machine, f: Frame, tab: Tab, focus: number, ind
     return { data: ['q' + state, symbol(m, read), symbol(m, write), dir[move + 1], 'q' + next],
       current: state === f.state && read === f.read };
   });
-  return rows.length ? table(['State', 'Read', 'Write', 'Move', 'Next state'], rows) : empty('The machine halts in this state.');
+  return rows.length ? table(['State', 'Read code', 'Write code', 'Move', 'Next state'], rows) : empty('The machine halts in this state.');
 }

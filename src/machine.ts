@@ -4,7 +4,7 @@ import type { Machine } from './compiler.ts';
 export type Frame = {
   state: number; steps: number; head: number; read: number; first: number;
   input: number; positiveReturnCells: number; negativeReturnCells: number;
-  cells: number[]; halted: boolean; output: number | null; trace: { step: number; state: number; read: number; head: number }[];
+  cells: number[]; symbolCounts: number[]; halted: boolean; output: number | null; trace: { step: number; state: number; read: number; head: number }[];
 };
 
 export class Simulator {
@@ -26,6 +26,8 @@ export class Simulator {
     this.input = input;
     this.state = machine.start;
     this.counts = Array(machine.alphabet.length).fill(0);
+    this.counts[BLANK] = Infinity;
+    this.counts[LEFT] = this.counts[RIGHT] = 1;
     this.tape.set(0, LEFT);
     const unit = input < 0 ? negative(machine.input) : positive(machine.input);
     for (let i = 1; i <= Math.abs(input); i++) this.tape.set(i, unit);
@@ -56,7 +58,7 @@ export class Simulator {
     const positiveReturnCells = this.counts[positive(this.machine.output)];
     const negativeReturnCells = this.counts[negative(this.machine.output)];
     return { state: this.state, head: this.head, steps: this.steps, first, read: this.read(this.head),
-      input: this.input, positiveReturnCells, negativeReturnCells,
+      input: this.input, positiveReturnCells, negativeReturnCells, symbolCounts: this.counts.slice(),
       cells: Array.from({ length: 2 * radius + 1 }, (_, i) => this.read(first + i)), halted: this.halted,
       output: this.halted ? positiveReturnCells - negativeReturnCells : null,
       trace: this.trace.slice(this.traceCursor).concat(this.trace.slice(0, this.traceCursor)).reverse() };

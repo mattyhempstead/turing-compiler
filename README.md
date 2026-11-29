@@ -4,9 +4,11 @@
 
 A static browser playground for compiling a subset of Python into a deterministic, single-tape Turing machine. Edit a program or select an example, set the integer input, and choose **Compile**. **Step** advances one transition. **Run** and **Pause** control playback. Changing the input resets the tape and reuses the compiled machine.
 
-**Input at start** shows how the argument becomes tape cells. Calling `main(-3)` starts with three `−1` cells tagged with the parameter name between the boundary markers. **Output at halt** counts positive and negative cells tagged `[return]` across the entire tape. Their difference is the returned integer.
+Each tape cell shows its address (`@0`, `@1`, …) above it, its stored symbol code in large type, and the compiler’s meaning below. Open **Symbol key** to see the whole alphabet for the compiled program. Each row shows how many cells on the entire tape currently hold that code and the symbol name used in **Export JSON**.
 
-Use the tape's **−**, **+**, or zoom slider to see between 5 and 2,049 cells centered on the head. Hover or tap a cell for its position, symbol, and meaning. With the tape focused, the arrow keys move the inspection by one cell and **Home** selects the head. **Auto** fits the cell size to your screen.
+For **Sum to n**, calling `main(2)` writes `[1] [5] [5] [2]` starting at address `@0`. Codes `1` and `2` mark the boundaries. Each `5` contributes one unit to `n`. Other cells start blank, with code `0`. **Input at start** keeps the original encoding visible while the tape changes. **Output at halt** counts cells with the positive and negative `[return]` codes across the entire tape. Their difference is the returned integer.
+
+**Next transition** shows the rule a single **Step** will execute, using the same read and write codes as the tape and diagram. Use the tape's **−**, **+**, or zoom slider to see between 5 and 2,049 cells centered on the head. Hover or tap a cell to decode it, including at the widest zoom. With the tape focused, the arrow keys inspect adjacent cells and **Home** selects the head. **Auto** fits the cell size to your screen.
 
 The machine inspector shows the total states, transitions, and tape symbols, plus the start and halt states. **Transitions** opens the full rule table. Browse its pages or select a state to see its rules. The state diagram follows the head, **Trace** shows recent moves, and **Export JSON** includes the complete machine and its input and output encoding.
 

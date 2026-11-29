@@ -22,8 +22,8 @@ function makeCell() {
   const cell = document.createElement('div');
   cell.className = 'cell';
   cell.setAttribute('role', 'listitem');
-  cell.innerHTML = '<span class="cell-index"></span><span class="cell-face"><span class="cell-symbol"></span><span class="cell-register"></span></span>';
-  return { cell, index: cell.children[0], glyph: cell.querySelector('.cell-symbol')!, register: cell.querySelector('.cell-register')! };
+  cell.innerHTML = '<span class="cell-index"></span><span class="cell-face"><b class="cell-code"></b><span class="cell-label"></span></span>';
+  return { cell, index: cell.children[0], code: cell.querySelector('.cell-code')!, label: cell.querySelector('.cell-label')! };
 }
 
 export function setupTapeView(root: HTMLElement, requestRadius: (radius: number) => void) {
@@ -45,10 +45,6 @@ export function setupTapeView(root: HTMLElement, requestRadius: (radius: number)
   let machine: Machine | undefined, frame: Frame | undefined;
   zoom.max = String(windows.length - 1);
 
-  function label(id: number) {
-    return machine ? displaySymbol(machine, id) : { glyph: '□', name: '', kind: 'blank' };
-  }
-
   function drawCells(count: number, first: number) {
     if (cells.length !== count) {
       cells = Array.from({ length: count }, makeCell);
@@ -56,18 +52,18 @@ export function setupTapeView(root: HTMLElement, requestRadius: (radius: number)
       grid.replaceChildren(...cells.map(c => c.cell));
       grid.style.gridTemplateColumns = 'repeat(' + count + ', minmax(0, 1fr))';
     }
-    cells.forEach(({ cell, index, glyph, register }, i) => {
-      const id = frame?.cells[i] ?? 0;
-      const data = label(id);
+    cells.forEach(({ cell, index, code, label }, i) => {
+      const id = frame?.cells[i];
+      const data = machine && id !== undefined ? displaySymbol(machine, id) : undefined;
       const active = frame?.head === first + i;
-      const description = 'Cell ' + position(first + i) + ', ' + data.glyph + (data.name ? ' ' + data.name : '') + (active ? ', under head' : '');
-      cell.className = 'cell' + (id === 0 ? ' blank' : '') + (active ? ' active' : '');
-      cell.dataset.kind = data.kind;
-      cell.setAttribute('aria-label', description);
-      index.textContent = position(first + i);
-      glyph.textContent = data.glyph;
-      register.textContent = data.name;
-      register.toggleAttribute('hidden', !data.name);
+      const address = '@' + position(first + i);
+      const contents = data ? ', code ' + id + ', ' + data.label : ', unloaded';
+      cell.className = 'cell' + (active ? ' active' : '');
+      cell.dataset.kind = data?.kind ?? 'blank';
+      cell.setAttribute('aria-label', 'Cell ' + address + contents + (active ? ', under head' : ''));
+      index.textContent = address;
+      code.textContent = id === undefined ? '—' : String(id);
+      label.textContent = data?.label ?? '';
     });
   }
 
@@ -105,13 +101,21 @@ export function setupTapeView(root: HTMLElement, requestRadius: (radius: number)
     context.fillStyle = '#b5c5b0';
     for (let n = Math.ceil(first / stride) * stride; n < first + count; n += stride) {
       const x = (n - first + 0.5) * pitch;
-      if (x > 23 && x < width - 23) context.fillText(position(n), x, top - 9);
+      if (x > 23 && x < width - 23) context.fillText('@' + position(n), x, top - 9);
       context.fillRect(x, top - 5, 1, 5);
     }
     if (frame) {
       const headWidth = Math.max(2, pitch - 1);
       context.fillStyle = '#cef187';
       context.fillRect((width - headWidth) / 2, top, headWidth, band);
+      if (machine && pitch >= String(machine.alphabet.length - 1).length * 8 + 6) {
+        const headSlot = frame.head - first;
+        context.font = '500 13px "IBM Plex Mono", monospace';
+        values.forEach((id, i) => {
+          context.fillStyle = id === 0 && i !== headSlot ? '#bfcdba' : '#203329';
+          context.fillText(String(id), (i + 0.5) * pitch, top + band / 2 + 5);
+        });
+      }
     }
   }
 
@@ -120,11 +124,10 @@ export function setupTapeView(root: HTMLElement, requestRadius: (radius: number)
     // An older worker frame may arrive while a wider tape window is on its way.
     if (!width || (frame && frame.cells.length !== count)) return;
     const first = frame?.first ?? -Math.floor(count / 2), last = first + count - 1;
-    const head = frame?.head ?? 0, read = label(frame?.read ?? 0);
-    const headText = 'Head @ ' + position(head) + (frame ? ' · ' + read.glyph + (read.name ? ' ' + read.name : '') : '');
+    const headText = frame ? 'Head @' + position(frame.head) + ' · reads code ' + frame.read : 'Head —';
     countLabel.textContent = number.format(count) + ' cells';
-    firstLabel.textContent = position(first);
-    lastLabel.textContent = position(last);
+    firstLabel.textContent = '@' + position(first);
+    lastLabel.textContent = '@' + position(last);
     headLabel.textContent = headText;
     const overview = width / count < 31 && !!ctx;
     grid.hidden = overview;
