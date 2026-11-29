@@ -75,12 +75,12 @@ export class Simulator {
     this.returning ||= next === this.machine.returnStart;
     this.steps++;
   }
-  frame(radius = 5): Frame {
-    const first = this.head - radius;
+  frame(radius = 5, center = this.head): Frame {
+    const first = center - radius;
     let blocks: Frame['blocks'];
     if (this.machine.binary) {
       const { width } = this.machine.binary;
-      const start = Math.floor(first / width), end = Math.min(-1, Math.floor((this.head + radius) / width));
+      const start = Math.floor(first / width), end = Math.min(-1, Math.floor((center + radius) / width));
       const codes = Array.from({ length: Math.max(0, end - start + 1) }, (_, i) => this.readBlock(start + i, width));
       const rewriting = this.machine.states[this.state].writingBlock ? Math.floor(this.head / width) : undefined;
       blocks = { first: start, codes, rewriting };
@@ -108,7 +108,7 @@ export function exportMachine(m: Machine) {
       signAddress: SIGN, negativeSign: '1', nonnegativeSign: '0', dividerAddress: DIVIDER, dividerSymbol: '0',
       magnitudeStart: TALLY, tallySymbol: '1', terminator: '0', haltHead: SIGN,
       input: 'At @0 write the sign (1 for negative, 0 otherwise). Leave @1 blank. From @2 write |n| consecutive ones. Every other cell starts blank.',
-      output: 'At halt read the same field. Count consecutive ones from @2 to the first zero and apply the sign at @0. All later cells are blank. Zero has sign 0 and an empty tally.',
+      output: 'At halt read the same cells that held the input. Count consecutive ones from @2 to the first zero and apply the sign at @0. All later cells are blank. For zero, @0 and @2 are both 0.',
       workspace: { addresses: 'negative', origin: -(m.binary?.width ?? 1),
         registers: m.registers.slice(FIRST_PRIVATE).map((r, i) => ({ name: r.name, internal: r.internal,
           positive: encoded(positive(i + FIRST_PRIVATE)), negative: encoded(negative(i + FIRST_PRIVATE)) })),

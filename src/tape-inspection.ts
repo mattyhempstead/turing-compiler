@@ -3,7 +3,7 @@ import type { Frame } from './machine.ts';
 import { blockSymbol, displaySymbol, publicCell, unitSymbol } from './inspect.ts';
 import { blockBits } from './binary.ts';
 
-export function setupCellInspection(viewport: HTMLElement) {
+export function setupCellInspection(viewport: HTMLElement, setAnchor: (anchor: number | 'head') => void, panBy: (cells: number) => void) {
   const surface = viewport.parentElement!;
   const cursor = viewport.querySelector<HTMLElement>('#cell-cursor')!;
   const tip = surface.querySelector<HTMLElement>('#cell-tip')!;
@@ -16,6 +16,8 @@ export function setupCellInspection(viewport: HTMLElement) {
   const instructions = viewport.getAttribute('aria-describedby')!;
   let machine: Machine | undefined, frame: Frame | undefined;
   let hoverFraction: number | undefined, selectedPosition: number | undefined;
+  let drag: { id: number; x: number; y: number; center: number; pitch: number; moved: boolean } | undefined;
+  let suppressClick = false, wheelRemainder = 0;
 
   function show(readAloud = false) {
     const count = frame?.cells.length ?? 0;
@@ -39,7 +41,7 @@ export function setupCellInspection(viewport: HTMLElement) {
     symbol.dataset.kind = cell.kind;
     if (pos >= 0) {
       label.textContent = cell.label;
-      raw.textContent = 'I/O field';
+      raw.textContent = frame.io.phase === 'input' ? 'Starting input' : frame.io.phase === 'output' ? 'Final output' : 'Working cells';
       meaning.textContent = cell.meaning;
     } else if (machine.binary && frame.blocks) {
       const width = machine.binary.width, block = Math.floor(pos / width), start = block * width;
@@ -71,7 +73,25 @@ export function setupCellInspection(viewport: HTMLElement) {
     const count = frame!.cells.length;
     return Math.max(0, Math.min(count - 1, Math.floor((event.clientX - rect.left) / rect.width * count)));
   }
+  viewport.onpointerdown = event => {
+    if (!frame || !event.isPrimary || event.button !== 0) return;
+    suppressClick = false;
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false,
+      center: frame.first + Math.floor(frame.cells.length / 2), pitch: viewport.clientWidth / frame.cells.length };
+    viewport.setPointerCapture(event.pointerId);
+  };
   viewport.onpointermove = event => {
+    if (drag && drag.id === event.pointerId) {
+      const dx = event.clientX - drag.x;
+      if (!drag.moved) {
+        if (Math.abs(dx) < 5 || Math.abs(dx) < Math.abs(event.clientY - drag.y)) return;
+        drag.moved = true;
+        viewport.classList.add('panning');
+        clear();
+      }
+      setAnchor(drag.center - Math.round(dx / drag.pitch));
+      return;
+    }
     if (event.pointerType === 'touch' || !frame) return;
     const index = slot(event);
     if (frame.first + index === selectedPosition) return;
@@ -79,20 +99,41 @@ export function setupCellInspection(viewport: HTMLElement) {
     selectedPosition = undefined;
     show();
   };
+  function endDrag(event: PointerEvent) {
+    if (drag?.id !== event.pointerId) return;
+    suppressClick = drag.moved;
+    drag = undefined;
+    viewport.classList.remove('panning');
+  }
+  viewport.onpointerup = viewport.onpointercancel = viewport.onlostpointercapture = endDrag;
+  viewport.addEventListener('wheel', event => {
+    if (!frame || event.ctrlKey || (!event.shiftKey && Math.abs(event.deltaX) <= Math.abs(event.deltaY))) return;
+    const delta = event.shiftKey && Math.abs(event.deltaY) > Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+    if (!delta) return;
+    event.preventDefault();
+    const pixels = delta * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientWidth : 1);
+    wheelRemainder += pixels * frame.cells.length / viewport.clientWidth;
+    const distance = Math.trunc(wheelRemainder);
+    if (distance) { wheelRemainder -= distance; panBy(distance); }
+  }, { passive: false });
   surface.onpointerleave = () => {
     hoverFraction = undefined;
     show();
   };
   viewport.onclick = event => {
+    if (suppressClick) { suppressClick = false; return; }
     if (!frame) return;
     const position = frame.first + slot(event);
     hoverFraction = undefined;
     selectedPosition = selectedPosition === position ? undefined : position;
     show(true);
   };
+  function visibleFocus(f: Frame) {
+    return f.head >= f.first && f.head < f.first + f.cells.length ? f.head : f.first + Math.floor(f.cells.length / 2);
+  }
   viewport.onfocus = () => {
     if (frame && viewport.matches(':focus-visible')) {
-      selectedPosition = frame.head;
+      selectedPosition = visibleFocus(frame);
       show(true);
     }
   };
@@ -100,9 +141,19 @@ export function setupCellInspection(viewport: HTMLElement) {
   viewport.onkeydown = event => {
     if (!frame || !['ArrowLeft', 'ArrowRight', 'Home'].includes(event.key)) return;
     event.preventDefault();
-    const pos = selectedPosition ?? frame.head;
-    const next = event.key === 'Home' ? frame.head : pos + (event.key === 'ArrowRight' ? 1 : -1);
-    selectedPosition = Math.max(frame.first, Math.min(frame.first + frame.cells.length - 1, next));
+    const radius = Math.floor(frame.cells.length / 2), direction = event.key === 'ArrowRight' ? 1 : -1;
+    if (event.key === 'Home') {
+      selectedPosition = frame.head;
+      setAnchor('head');
+    } else if (event.shiftKey) {
+      clear();
+      panBy(direction * radius);
+      return;
+    } else {
+      selectedPosition = (selectedPosition ?? visibleFocus(frame)) + direction;
+      if (selectedPosition < frame.first) setAnchor(selectedPosition + radius);
+      else if (selectedPosition >= frame.first + frame.cells.length) setAnchor(selectedPosition - radius);
+    }
     hoverFraction = undefined;
     show(true);
   };

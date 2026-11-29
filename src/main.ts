@@ -33,7 +33,7 @@ for (const button of alphabetButtons) button.onclick = () => {
   if (!machine) return;
   const size = machine.alphabet.length;
   el('alphabet-description').textContent = machine.binary
-    ? 'Each cell holds one bit. The sign at @0 and tally from @2 use these bits directly. Counts cover the whole tape.'
+    ? 'Each cell holds one bit. At @0 the bit gives the sign. From @2, count consecutive ones to read the number. These counts cover the whole tape.'
     : 'Each cell stores one of ' + size + ' codes (0–' + (size - 1) +
       '). The counts show how many cells hold each code across the whole tape. There are always infinitely many blanks.';
   alphabetBody.innerHTML = alphabetRows(machine);
@@ -64,7 +64,7 @@ let tab: Tab = 'diagram', draft: { source: string; input: string } | undefined;
 let lastInspector = '', lastHighlight = '';
 const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
 const send = (cmd: Command) => worker.postMessage(cmd);
-const drawTape = setupTapeView(el('instrument'), radius => send({ type: 'tape-window', radius }));
+const drawTape = setupTapeView(el('instrument'), (radius, center) => send({ type: 'tape-window', radius, center }));
 const drawIO = setupTapeIO(document.querySelector<HTMLElement>('.tape-panel')!);
 
 const highlightLine = StateEffect.define<{ n: number; error: boolean }>();
@@ -127,9 +127,6 @@ function showTotals(m?: Machine) {
   for (const button of alphabetButtons) button.disabled = !m;
   if (!m && alphabet.open) alphabet.close();
   el('machine-stats').textContent = m ? '1 tape · Start q' + m.start + ' · Halt q' + m.halt : 'Deterministic single-tape machine';
-  el('tape-hint').textContent = 'Read the sign at @0 and count ones from @2 to the first zero. ' +
-    (m?.binary ? 'Negative addresses hold ' + m.binary.width + '-bit workspace blocks.' : 'Negative addresses hold working storage.') +
-    ' Hover or tap any cell.';
 }
 function showScope() {
   if (tab === 'table') {

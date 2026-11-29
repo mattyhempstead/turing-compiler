@@ -5,7 +5,7 @@ import { Simulator } from './machine.ts';
 import type { Frame } from './machine.ts';
 
 export type Command =
-  | { type: 'tape-window'; radius: number }
+  | { type: 'tape-window'; radius: number; center: number | null }
   | { type: 'compile'; version: number; source: string; input: number; mode: TapeMode }
   | { type: 'reset'; version: number; input: number }
   | { type: 'run' | 'speed'; version: number; rate: number }
@@ -21,10 +21,11 @@ let version = 0;
 let running = false;
 let rate = 1;
 let tapeRadius = 5;
+let tapeCenter: number | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 const send = (msg: Update) => self.postMessage(msg);
 function stop() { running = false; clearTimeout(timer); }
-function publish() { if (sim) send({ type: 'frame', version, frame: sim.frame(tapeRadius), running }); }
+function publish() { if (sim) send({ type: 'frame', version, frame: sim.frame(tapeRadius, tapeCenter ?? sim.head), running }); }
 function error(e: unknown) {
   stop();
   send({ type: 'error', version, message: e instanceof Error ? e.message : String(e),
@@ -49,6 +50,7 @@ self.onmessage = ({ data: cmd }: MessageEvent<Command>) => {
   try {
     if (cmd.type === 'tape-window') {
       tapeRadius = cmd.radius;
+      tapeCenter = cmd.center;
       publish();
       return;
     }

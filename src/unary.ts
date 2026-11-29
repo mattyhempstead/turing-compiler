@@ -73,8 +73,8 @@ export function installUnaryIO(m: Machine, operations: UnaryOperation[]): Machin
         break;
       }
       case 'clear': {
-        const erase = scan('Erase tally', 1, 0, -1, jump(0, origin - DIVIDER, op.next));
-        const end = scan('Find end of tally', 1, 1, 1, [0, -1, erase]);
+        const erase = scan('Clear the ones', 1, 0, -1, jump(0, origin - DIVIDER, op.next));
+        const end = scan('Find first zero', 1, 1, 1, [0, -1, erase]);
         const start = jump(0, TALLY, end);
         enter(op.entry, SIGN, state('Clear unary sign', start, start));
         break;
@@ -83,8 +83,8 @@ export function installUnaryIO(m: Machine, operations: UnaryOperation[]): Machin
       case 'append': {
         const sign = op.sign < 0 ? 1 : 0;
         const resetSign = (s: number): Rule => [0, -1, setSign(s, op.next)];
-        const back = scan('Return along tally', 1, 1, -1, resetSign(sign));
-        const append = scan('Append tally', 1, 1, 1, [1, -1, back]);
+        const back = scan('Move back over ones', 1, 1, -1, resetSign(sign));
+        const append = scan('Add one at end', 1, 1, 1, [1, -1, back]);
         if (op.op === 'append') { enter(op.entry, TALLY, append); break; }
         // Removing a negative unit can leave either a negative value or canonical zero.
         let afterTrim = resetSign(0);
@@ -92,9 +92,9 @@ export function installUnaryIO(m: Machine, operations: UnaryOperation[]): Machin
           const normalize = state('Check for zero', jump(0, -TALLY, setSign(0, op.next)), jump(1, -TALLY, setSign(1, op.next)));
           afterTrim = [0, 1, normalize];
         }
-        const trimBack = scan('Return along tally', 1, 1, -1, afterTrim);
-        const erase = state('Remove last tally', null, [0, -1, trimBack]);
-        const trim = scan('Find last tally', 1, 1, 1, [0, -1, erase]);
+        const trimBack = scan('Move back over ones', 1, 1, -1, afterTrim);
+        const erase = state('Erase last one', null, [0, -1, trimBack]);
+        const trim = scan('Find last one', 1, 1, 1, [0, -1, erase]);
         const opposite = state('Test unary magnitude', [1, -1, back], [1, 1, trim]);
         const choose = state('Read unary sign', jump(0, TALLY, sign === 0 ? append : opposite),
           jump(1, TALLY, sign === 1 ? append : opposite));
@@ -104,16 +104,16 @@ export function installUnaryIO(m: Machine, operations: UnaryOperation[]): Machin
       case 'copy': {
         // Move a single zero left through the run. The suffix after that zero
         // holds the units already copied. Restore the run before returning.
-        const choose = state('Copy signed tally', jump(0, origin, op.plus), jump(1, origin, op.minus));
-        const back = scan('Return from tally', 1, 1, -1, [0, -1, choose]);
-        const mark = state('Mark copied tally', null, [0, -1, back]);
-        const find = scan('Find next tally', 1, 1, 1, [1, -1, mark]);
-        const done = scan('Return from tally', 1, 1, -1, jump(0, origin - DIVIDER, op.next));
-        const shorten = state('Restore last tally', null, [0, -1, done]);
-        const end = scan('Find end of tally', 1, 1, 1, [0, -1, shorten]);
-        const fill = state('Restore first tally', [1, 1, end], null);
-        const suffix = state('Check copied tallies', jump(0, origin - TALLY - 1, op.next), [1, -1, fill]);
-        const first = state('Read next tally', [0, 1, suffix], [1, 1, find]);
+        const choose = state('Read sign to copy', jump(0, origin, op.plus), jump(1, origin, op.minus));
+        const back = scan('Move back over ones', 1, 1, -1, [0, -1, choose]);
+        const mark = state('Mark copied one', null, [0, -1, back]);
+        const find = scan('Find next one', 1, 1, 1, [1, -1, mark]);
+        const done = scan('Move back over ones', 1, 1, -1, jump(0, origin - DIVIDER, op.next));
+        const shorten = state('Remove extra one', null, [0, -1, done]);
+        const end = scan('Find first zero', 1, 1, 1, [0, -1, shorten]);
+        const fill = state('Restore first one', [1, 1, end], null);
+        const suffix = state('Check copied ones', jump(0, origin - TALLY - 1, op.next), [1, -1, fill]);
+        const first = state('Read next one', [0, 1, suffix], [1, 1, find]);
         enter(op.entry, TALLY, first);
         break;
       }

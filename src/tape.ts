@@ -5,7 +5,7 @@ import { blockBits } from './binary.ts';
 import type { Frame } from './machine.ts';
 import { setupCellInspection } from './tape-inspection.ts';
 
-// Odd window sizes put the read/write head exactly in the middle at every scale.
+// An odd window has one middle cell in both follow and manual views.
 const windows = [2049, 1025, 513, 257, 129, 65, 41, 25, 17, 11, 7, 5];
 const number = new Intl.NumberFormat();
 const position = (n: number) => number.format(n).replace('-', '−');
@@ -27,10 +27,9 @@ function makeCell() {
   return { cell, index: cell.children[0], code: cell.querySelector('.cell-code')!, label: cell.querySelector('.cell-label')! };
 }
 
-export function setupTapeView(root: HTMLElement, requestRadius: (radius: number) => void) {
+export function setupTapeView(root: HTMLElement, requestWindow: (radius: number, center: number | null) => void) {
   const get = <T extends HTMLElement>(selector: string) => root.querySelector<T>(selector)!;
   const viewport = get('.tape-viewport');
-  const inspectCell = setupCellInspection(viewport);
   const grid = get('#tape');
   const strip = get('#block-strip');
   const canvas = get<HTMLCanvasElement>('#tape-overview');
@@ -41,10 +40,31 @@ export function setupTapeView(root: HTMLElement, requestRadius: (radius: number)
   const auto = get<HTMLButtonElement>('#zoom-auto');
   const countLabel = get('#visible-cells'), firstLabel = get('#tape-first');
   const lastLabel = get('#tape-last'), headLabel = get('#head-position');
+  const marker = get('#head-marker');
+  const left = get<HTMLButtonElement>('#pan-left'), right = get<HTMLButtonElement>('#pan-right');
+  const follow = get<HTMLButtonElement>('#follow-head'), showIO = get<HTMLButtonElement>('#show-io');
   let cells: ReturnType<typeof makeCell>[] = [];
   let width = viewport.clientWidth;
   let level = -1, automatic = true;
   let machine: Machine | undefined, frame: Frame | undefined;
+  let anchor: 'head' | 'io' | number = 'head';
+  const radius = () => (windows[level] - 1) / 2;
+  const viewCenter = () => anchor === 'head' ? null : anchor === 'io' ? radius() : anchor;
+  function setAnchor(next: typeof anchor) {
+    if (anchor === next) return;
+    anchor = next;
+    follow.setAttribute('aria-pressed', String(anchor === 'head'));
+    requestWindow(radius(), viewCenter());
+  }
+  function panBy(distance: number) {
+    if (frame) setAnchor((viewCenter() ?? frame.head) + distance);
+  }
+  const inspectCell = setupCellInspection(viewport, setAnchor, panBy);
+  left.onclick = () => panBy(-radius());
+  right.onclick = () => panBy(radius());
+  follow.onclick = () => { if (frame) setAnchor(anchor === 'head' ? frame.head : 'head'); };
+  // Put @0 at the left edge so the full visible width can show the number.
+  showIO.onclick = () => setAnchor('io');
   zoom.max = String(windows.length - 1);
 
   function drawCells(count: number, first: number) {
@@ -138,10 +158,12 @@ export function setupTapeView(root: HTMLElement, requestRadius: (radius: number)
     }
     if (frame) {
       const headWidth = Math.max(2, pitch - 1);
-      context.fillStyle = '#cef187';
-      context.fillRect((width - headWidth) / 2, top, headWidth, band);
+      const headSlot = frame.head - first;
+      if (headSlot >= 0 && headSlot < count) {
+        context.fillStyle = '#cef187';
+        context.fillRect((headSlot + 0.5) * pitch - headWidth / 2, top, headWidth, band);
+      }
       if (machine && pitch >= String(machine.alphabet.length - 1).length * 8 + 6) {
-        const headSlot = frame.head - first;
         context.font = '500 13px "IBM Plex Mono", monospace';
         values.forEach((id, i) => {
           context.fillStyle = id === 0 && i !== headSlot ? '#bfcdba' : '#203329';
@@ -153,10 +175,15 @@ export function setupTapeView(root: HTMLElement, requestRadius: (radius: number)
 
   function draw() {
     const count = windows[level];
-    // An older worker frame may arrive while a wider tape window is on its way.
-    if (!width || (frame && frame.cells.length !== count)) return;
-    const first = frame?.first ?? -Math.floor(count / 2), last = first + count - 1;
-    const headText = frame ? 'Head @' + position(frame.head) + ' · reads ' + (machine?.binary ? 'bit ' : 'code ') + frame.read : 'Head —';
+    for (const button of [left, right, follow, showIO]) button.disabled = !frame;
+    // A run can publish an older window while a pan or zoom request is in flight.
+    const first = (viewCenter() ?? frame?.head ?? 0) - radius(), last = first + count - 1;
+    if (!width || (frame && (frame.cells.length !== count || frame.first !== first))) return;
+    const offscreen = frame && (frame.head < first ? 'left' : frame.head > last ? 'right' : '');
+    const headText = frame ? 'Head @' + position(frame.head) + ' · reads ' + (machine?.binary ? 'bit ' : 'code ') + frame.read +
+      (offscreen ? ' · offscreen ' + offscreen : '') : 'Head —';
+    marker.hidden = !frame || !!offscreen;
+    if (frame && !offscreen) marker.style.left = (frame.head - first + 0.5) * 100 / count + '%';
     countLabel.textContent = number.format(count) + ' cells';
     firstLabel.textContent = '@' + position(first);
     lastLabel.textContent = '@' + position(last);
@@ -186,7 +213,7 @@ export function setupTapeView(root: HTMLElement, requestRadius: (radius: number)
     zoom.setAttribute('aria-valuetext', number.format(count) + ' visible cells');
     zoomOut.disabled = level === 0;
     zoomIn.disabled = level === windows.length - 1;
-    if (changed) requestRadius((count - 1) / 2);
+    if (changed) requestWindow(radius(), viewCenter());
     draw();
   }
   function fit() {

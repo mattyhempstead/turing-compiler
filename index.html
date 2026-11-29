@@ -47,6 +47,12 @@
         <div class="instrument" id="instrument" role="group" aria-label="Turing machine tape">
           <div class="instrument-heading">
             <span class="tape-count"><i data-icon="tape"></i><span id="visible-cells">Visible cells</span></span>
+            <div class="pan-controls" role="group" aria-label="Tape navigation">
+              <button type="button" id="pan-left" aria-label="Pan tape left" title="Pan half a window left">←</button>
+              <button type="button" id="pan-right" aria-label="Pan tape right" title="Pan half a window right">→</button>
+              <button type="button" id="follow-head" aria-pressed="true" title="Keep the head in the middle of the view"><i data-icon="target"></i>Follow head</button>
+              <button type="button" id="show-io" title="Keep the input and output cells in view starting at @0">Show input/output</button>
+            </div>
             <div class="zoom-controls" role="group" aria-label="Tape zoom controls">
               <label for="tape-zoom">Zoom</label>
               <button type="button" id="zoom-out" aria-label="Zoom out" title="Zoom out">−</button>
@@ -62,8 +68,8 @@
               <canvas id="tape-overview" role="img" aria-label="Tape overview" hidden></canvas>
               <div id="cell-cursor" aria-hidden="true" hidden></div>
             </div>
-            <div class="tape-axis"><span id="tape-first" title="First visible cell"></span>
-              <div class="head-pointer"><i aria-hidden="true"></i><span id="head-position">Head —</span></div>
+            <div class="tape-axis"><i id="head-marker" aria-hidden="true" hidden></i><span id="tape-first" title="First visible cell"></span>
+              <span id="head-position">Head —</span>
               <span id="tape-last" title="Last visible cell"></span>
             </div>
             <div id="cell-tip" role="tooltip" hidden>
@@ -73,18 +79,19 @@
             </div>
           </div>
           <div class="live-io" id="live-io" role="group" aria-label="Live input and output cells" hidden>
-            <div class="live-title"><strong id="io-phase">Input</strong><small>On the tape</small></div>
+            <div class="live-title"><strong id="io-phase">Input on tape</strong><small id="io-call"></small></div>
             <div class="live-fields">
               <span><small>@0 · sign</small><code id="live-sign"></code></span>
-              <span><small>@1 · divider</small><code id="live-divider"></code></span>
-              <span class="live-tally"><small>@2 onward · tally</small><code><b id="live-bits"></b><i id="live-end"></i></code></span>
+              <span><small>@1 · skip</small><code id="live-divider"></code></span>
+              <span class="live-tally"><small>Count the 1s from @2</small><code><b id="live-bits"></b><i id="live-end"></i></code></span>
             </div>
             <div class="live-value"><strong id="io-value"></strong><small id="io-count"></small></div>
+            <p id="io-caption"></p>
           </div>
         </div>
-        <div class="tape-help"><p id="tape-hint">The sign is at @0. Count ones from @2 to the first zero. Hover or tap a cell for its meaning.</p>
+        <div class="tape-help"><p id="tape-hint">Drag the tape or use the arrows to explore. Hover or tap a cell for its meaning.</p>
           <button type="button" class="alphabet-link" data-open-alphabet aria-haspopup="dialog" aria-controls="alphabet" disabled><i data-icon="book"></i>Symbol key</button></div>
-        <span class="sr-only" id="tape-keys">Use the left and right arrow keys to inspect cells. Home returns to the head. Escape closes the cell details.</span>
+        <span class="sr-only" id="tape-keys">Arrow keys inspect adjacent cells. Shift and an arrow pan the view. Home follows the head. Escape closes the cell details.</span>
         <span class="sr-only" role="status" id="cell-announcement"></span>
         <dl class="readouts">
           <div><dt>Current state</dt><dd id="state">—</dd></div>
@@ -108,7 +115,7 @@
             <p id="input-description">Compile a program to load its input.</p>
           </section>
           <section class="io-side" aria-labelledby="output-title">
-            <div class="io-heading"><h3 id="output-title"><i class="io-key return-key" aria-hidden="true"></i>Output at halt</h3>
+            <div class="io-heading"><h3 id="output-title"><i class="io-key return-key" aria-hidden="true"></i>Output when finished</h3>
               <div class="result-readout"><code id="result-call"></code><output id="output" aria-labelledby="output-title">Pending</output></div></div>
             <code class="raw-word" id="output-encoding" hidden></code>
             <p id="output-description">Run to the end to read the result.</p>
@@ -163,12 +170,13 @@
       <h3>Supported Python</h3><ul><li>Signed decimal integers, variables, parentheses, <code>+</code>, <code>-</code>, <code>+=</code>, and <code>-=</code>.</li>
       <li>All six integer comparisons, integer truth tests, and <code>True</code> or <code>False</code> conditions.</li><li>Nested <code>if</code>, <code>elif</code>, <code>else</code>, <code>while</code>, and <code>for i in range(stop)</code>. A range evaluates its bound once.</li>
       <li>Comments and <code>pass</code>. Assign a variable on every path before reading it.</li></ul>
-      <h3>Reading input and output</h3><p>The head starts and halts at <code>@0</code>, the sign cell. A <code>1</code> means negative and a <code>0</code> means zero or positive. The next cell, <code>@1</code>, is always a zero divider. From <code>@2</code>, count consecutive ones until the first zero. This is signed unary.</p>
+      <h3>Reading input and output</h3><p>When you enter <code>main(2)</code>, the browser puts <code>2</code> on the tape before the first step. The machine uses the tape while it works. When it stops, the browser reads the number in those same cells as the value of <code>return</code>.</p>
+      <p>The head starts and halts at <code>@0</code>, the sign cell. A <code>1</code> means negative and a <code>0</code> means zero or positive. Skip the zero at <code>@1</code>. From <code>@2</code>, count consecutive ones until the first zero. Each one counts once. This is signed unary.</p>
       <p>For <strong>Sum to n</strong>, input <code>2</code> starts as <code>0 0 11 0…</code> and output <code>3</code> finishes as <code>0 0 111 0…</code>. Spaces show the fields. Negative three is <code>1 0 111 0…</code>. Zero is an all-zero field.</p>
       <p>The strip under the tape always shows these same addresses, even when the head is elsewhere. During a copy, the machine uses a moving gap to remember which marks it has processed. The final value is ready when the machine halts.</p>
       <h3>Choosing a tape alphabet</h3><p>Both modes use the same I/O format. All negative addresses start blank and hold the machine’s workspace. In <strong>2 symbols</strong> mode each physical cell holds one bit. Within the workspace, brackets group bits that encode register units, boundaries, or copy marks. <strong>Multi-symbol</strong> stores each workspace symbol in one cell. The symbol key shows the current machine’s encodings.</p>
       <h3>Reading a machine step</h3><p>The small number above a cell, such as <code>@2</code>, is its address. The large number inside is its stored symbol. A diagram edge labeled <code>0 → 1, R</code> reads 0, writes 1, and moves one cell right into the next state. <code>L</code> moves left and <code>S</code> keeps the head in place. Hover, tap, or focus the tape and use the arrow keys to inspect a cell.</p>
-      <p>Use the tape zoom slider to see up to 2,049 cells around the head. At wide zoom levels, colored bands show written cells. The marker identifies the symbol under the head. Auto restores a comfortable cell size for your screen.</p>
+      <p>Drag, swipe, scroll horizontally, or use the pan arrows to explore while the machine runs. <strong>Show input/output</strong> keeps the view at the cells starting at @0. <strong>Follow head</strong> centers the view on the moving head again. Use the zoom slider to see up to 2,049 cells. At wide zoom levels, colored bands show written cells. <strong>Auto</strong> fits the cell size to your screen.</p>
       <p>The inspector counts the states, transition rules, and distinct tape symbols in the compiled machine. The step counter advances each time a rule executes, even if the machine has used that rule before. Open Transitions to browse every rule or select one state. Follow tape head tracks the current state, and Trace shows the latest 40 moves. Export JSON includes the complete machine and its input and output encoding.</p>
     </div>
   </dialog>

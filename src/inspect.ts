@@ -18,24 +18,26 @@ const specialSymbols = [
   { label: 'mark−', kind: 'mark', meaning: 'A negative unit marked while the machine copies it.' }
 ];
 const bits = [
-  { label: 'blank bit', kind: 'blank', meaning: 'Blank cells hold 0. In the I/O field it can mark a nonnegative sign, the divider, or the end of the tally.' },
-  { label: 'set bit', kind: 'bit', meaning: 'At @0 it means negative. From @2 it is one tally mark. At negative addresses it is part of a workspace block.' }
+  { label: 'blank bit', kind: 'blank', meaning: 'Blank cells hold 0. At @0 it means zero or positive. At @1 it is the divider. From @2 the first zero tells you to stop counting.' },
+  { label: 'set bit', kind: 'bit', meaning: 'At @0 it means negative. From @2, count each 1 once. At negative addresses it is part of a workspace block.' }
 ];
 export function displaySymbol(m: Machine, id: number) {
   if (m.binary) return bits[id];
-  if (id === 1) return { label: 'one / origin', kind: 'bit', meaning: 'At @0 it means negative. From @2 it is one tally mark. In the workspace it marks the origin.' };
+  if (id === 1) return { label: 'one / origin', kind: 'bit', meaning: 'At @0 it means negative. From @2, count each 1 once. In the workspace it marks the origin.' };
   if (id === 0) return { ...bits[0], label: 'blank' };
   return unitSymbol(m, id);
 }
 export function publicCell(io: TapeIO, address: number, id: number) {
   const kind = io.phase === 'output' || io.phase === 'returning' ? 'return' : 'input';
   if (address === SIGN) return { kind, label: id ? 'sign −' : 'sign +',
-    meaning: 'Sign of the I/O value. A 1 means negative and a 0 means zero or positive.' };
-  if (address === DIVIDER) return { kind: 'boundary', label: 'divider', meaning: 'This fixed zero separates the sign from the tally. Start counting at @2.' };
-  if (id) return { kind, label: 'tally', meaning: 'One tally mark. Count the consecutive ones from @2, then apply the sign at @0.' };
-  if (io.contiguous && address === TALLY + io.tally) return { kind: 'boundary', label: 'end', meaning: 'First blank after the tally. Stop counting here.' };
-  if (!io.contiguous && address <= TALLY + io.tally) return { kind: 'mark', label: 'copy gap', meaning: 'The machine temporarily moves this zero through the tally to track which units it has copied.' };
-  return { kind: 'blank', label: 'blank', meaning: 'Unused space beyond the current tally.' };
+    meaning: 'Read the sign here. A 1 means negative and a 0 means zero or positive. Start counting at @2.' };
+  if (address === DIVIDER) return { kind: 'boundary', label: 'divider', meaning: 'Skip this fixed zero between the sign and the number of ones. Start counting at @2.' };
+  if (id) return { kind, label: 'count 1', meaning: io.contiguous
+    ? 'Count this cell once. It is number ' + (address - TALLY + 1) + ' in a row of ' + io.tally + '.'
+    : 'A stored 1. The machine is copying these cells and will close the temporary gap.' };
+  if (io.contiguous && address === TALLY + io.tally) return { kind: 'boundary', label: 'end', meaning: 'Stop counting here. This is the first zero after the row of ones.' };
+  if (!io.contiguous && address <= TALLY + io.tally) return { kind: 'mark', label: 'copy gap', meaning: 'The machine moves this zero through the row to remember which ones it has copied.' };
+  return { kind: 'blank', label: 'blank', meaning: 'Unused space beyond the number.' };
 }
 export function unitSymbol(m: Machine, id: number) {
   if (id < specialSymbols.length) return specialSymbols[id];

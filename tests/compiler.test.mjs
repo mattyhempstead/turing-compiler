@@ -99,6 +99,38 @@ test('changing tape zoom reveals real cells and preserves the running or halted 
   assert.equal(sim.frame(1024).steps, sim.steps);
 });
 
+test('a pinned window reads its own cells while the head moves and the program returns', () => {
+  for (const mode of ['binary', 'multi']) {
+    const m = compile(examples[0].source, mode), sim = new Simulator(m, 2);
+    for (;;) {
+      const following = sim.frame(3);
+      for (const center of [-18, -2, 3, 40]) {
+        const pinned = sim.frame(3, center);
+        assert.equal(pinned.first, center - 3);
+        assert.deepEqual(pinned.cells, Array.from({ length: 7 }, (_, i) => sim.read(center - 3 + i)));
+        assert.equal(pinned.head, following.head);
+        assert.equal(pinned.read, sim.read(sim.head));
+        assert.equal(pinned.steps, following.steps);
+        assert.deepEqual(pinned.io, following.io);
+        if (m.binary) {
+          const width = m.binary.width;
+          const firstBlock = Math.floor(pinned.first / width), lastBlock = Math.min(-1, Math.floor((center + 3) / width));
+          const words = [];
+          for (let b = firstBlock; b <= lastBlock; b++) {
+            const bits = Array.from({ length: width }, (_, offset) => sim.read(b * width + offset));
+            words.push(parseInt(bits.join(''), 2));
+          }
+          assert.deepEqual(pinned.blocks.codes, words);
+        }
+      }
+      if (sim.halted) break;
+      sim.step();
+    }
+    assert.equal(sim.frame(3, 3).output, 3);
+    assert.equal(sim.frame(3).first, sim.head - 3);
+  }
+});
+
 test('pages of transitions cover the entire exported table once, in order', () => {
   for (const mode of ['binary', 'multi']) for (const example of examples) {
     const m = compile(example.source, mode);
@@ -167,13 +199,14 @@ test('cell details distinguish the public field from private scratch symbols', (
   const io = new Simulator(m, -2).frame().io;
   assert.match(publicCell(io, 0, 1).meaning, /negative/);
   assert.equal(publicCell(io, 1, 0).label, 'divider');
-  assert.equal(publicCell(io, 3, 1).label, 'tally');
+  assert.equal(publicCell(io, 3, 1).label, 'count 1');
+  assert.match(publicCell(io, 3, 1).meaning, /number 2 in a row of 2/);
   assert.equal(publicCell(io, 4, 0).label, 'end');
   assert.equal(publicCell(io, 5, 0).label, 'blank');
   assert.match(meaning(negative(temp)), /temporary storage/);
   assert.match(meaning(positive(local)), /program variable total/);
   assert.match(meaning(0), /Blank/);
-  assert.match(meaning(1), /one tally mark/);
+  assert.match(meaning(1), /count each 1 once/);
   assert.match(meaning(2), /end of the workspace/);
   assert.match(meaning(3), /positive unit marked/);
   assert.match(meaning(4), /negative unit marked/);
