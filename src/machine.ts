@@ -1,10 +1,15 @@
-import { BLANK, LEFT, RIGHT, negative, positive } from './compiler.ts';
+import { BLANK, FIRST_PRIVATE, negative, positive } from './compiler.ts';
 import type { Machine } from './compiler.ts';
 import { blockBits } from './binary.ts';
+import { SIGN, DIVIDER, TALLY } from './unary.ts';
 
+export type TapeIO = {
+  phase: 'input' | 'working' | 'returning' | 'output';
+  sign: number; divider: number; bits: number[]; tally: number; contiguous: boolean;
+};
 export type Frame = {
   state: number; steps: number; head: number; read: number; first: number;
-  input: number; positiveReturnCells: number; negativeReturnCells: number;
+  input: number; io: TapeIO;
   cells: number[]; symbolCounts: number[]; halted: boolean; output: number | null; trace: { step: number; state: number; read: number; head: number }[];
   blocks?: { first: number; codes: number[]; rewriting?: number };
 };
@@ -14,12 +19,13 @@ export class Simulator {
   readonly input: number;
   state: number;
   steps = 0;
-  head = 0;
+  head = SIGN;
   tape = new Map<number, number>();
   counts: number[];
-  // Output observation only. Neither decoded counts nor blocks select a transition.
-  private positiveBlocks = 0;
-  private negativeBlocks = 0;
+  // These observers keep frames cheap even for long tallies. Only rules change the tape.
+  private tally: number;
+  private runs: number;
+  private returning = false;
   trace: Frame['trace'] = [];
   traceCursor = 0;
 
@@ -30,22 +36,13 @@ export class Simulator {
     this.machine = machine;
     this.input = input;
     this.state = machine.start;
+    this.tally = Math.abs(input);
+    this.runs = Number(this.tally > 0);
     this.counts = Array(machine.alphabet.length).fill(0);
     this.counts[BLANK] = Infinity;
-    const unit = input < 0 ? negative(machine.input) : positive(machine.input);
-    const seed = (code: number) => machine.binary
-      ? Array.from(blockBits(code, machine.binary.width), Number) : [code];
-    let address = 0;
-    const append = (symbols: number[]) => {
-      for (const symbol of symbols) {
-        if (symbol !== BLANK) { this.tape.set(address, symbol); this.counts[symbol]++; }
-        address++;
-      }
-    };
-    append(seed(LEFT));
-    const units = seed(unit);
-    for (let i = 0; i < Math.abs(input); i++) append(units);
-    append(seed(RIGHT));
+    this.counts[1] = this.tally + Number(input < 0);
+    if (input < 0) this.tape.set(SIGN, 1);
+    for (let i = 0; i < this.tally; i++) this.tape.set(TALLY + i, 1);
   }
   get halted() { return this.state === this.machine.halt; }
   read(position: number) { return this.tape.get(position) ?? BLANK; }
@@ -63,15 +60,11 @@ export class Simulator {
     this.traceCursor = (this.traceCursor + 1) % 40;
     const [write, move, next] = rule;
     if (write !== read) {
-      const binary = this.machine.binary;
-      if (binary) {
-        const block = Math.floor(this.head / binary.width);
-        const before = this.readBlock(block, binary.width);
-        const offset = this.head - block * binary.width;
-        const after = before + (write - read) * 2 ** (binary.width - 1 - offset);
-        const pos = positive(this.machine.output), neg = negative(this.machine.output);
-        this.positiveBlocks += Number(after === pos) - Number(before === pos);
-        this.negativeBlocks += Number(after === neg) - Number(before === neg);
+      if (this.head >= TALLY) {
+        const delta = write - read;
+        const left = this.head > TALLY ? this.read(this.head - 1) : 0;
+        this.runs += delta * (1 - left - this.read(this.head + 1));
+        this.tally += delta;
       }
       if (write === BLANK) this.tape.delete(this.head);
       else this.tape.set(this.head, write);
@@ -79,48 +72,49 @@ export class Simulator {
     }
     this.head += move;
     this.state = next;
+    this.returning ||= next === this.machine.returnStart;
     this.steps++;
   }
   frame(radius = 5): Frame {
     const first = this.head - radius;
-    const pos = positive(this.machine.output), neg = negative(this.machine.output);
-    let positiveReturnCells = this.counts[pos], negativeReturnCells = this.counts[neg];
     let blocks: Frame['blocks'];
     if (this.machine.binary) {
       const { width } = this.machine.binary;
-      const start = Math.floor(first / width), end = Math.floor((this.head + radius) / width);
-      const codes = Array.from({ length: end - start + 1 }, (_, i) => this.readBlock(start + i, width));
+      const start = Math.floor(first / width), end = Math.min(-1, Math.floor((this.head + radius) / width));
+      const codes = Array.from({ length: Math.max(0, end - start + 1) }, (_, i) => this.readBlock(start + i, width));
       const rewriting = this.machine.states[this.state].writingBlock ? Math.floor(this.head / width) : undefined;
-      const partial = rewriting === undefined ? undefined : codes[rewriting - start];
-      positiveReturnCells = this.positiveBlocks - Number(partial === pos);
-      negativeReturnCells = this.negativeBlocks - Number(partial === neg);
       blocks = { first: start, codes, rewriting };
     }
+    const sign = this.read(SIGN);
+    const io: TapeIO = { sign, divider: this.read(DIVIDER), tally: this.tally,
+      bits: Array.from({ length: 12 }, (_, i) => this.read(TALLY + i)),
+      contiguous: this.runs === 0 || (this.runs === 1 && this.read(TALLY) === 1),
+      phase: this.halted ? 'output' : this.steps === 0 ? 'input' : this.returning ? 'returning' : 'working' };
     return { state: this.state, head: this.head, steps: this.steps, first, read: this.read(this.head),
-      input: this.input, positiveReturnCells, negativeReturnCells, symbolCounts: this.counts.slice(), blocks,
+      input: this.input, io, symbolCounts: this.counts.slice(), blocks,
       cells: Array.from({ length: 2 * radius + 1 }, (_, i) => this.read(first + i)), halted: this.halted,
-      output: this.halted ? positiveReturnCells - negativeReturnCells : null,
+      output: this.halted ? (sign ? -this.tally : this.tally) : null,
       trace: this.trace.slice(this.traceCursor).concat(this.trace.slice(0, this.traceCursor)).reverse() };
   }
 }
 
 export function exportMachine(m: Machine) {
   const encoded = (id: number) => m.binary ? blockBits(id, m.binary.width) : m.alphabet[id];
-  const argument = m.registers[m.input].name;
-  const inputUnit = encoded(positive(m.input)), negativeUnit = encoded(negative(m.input));
-  const returnUnit = encoded(positive(m.output)), negativeReturn = encoded(negative(m.output));
   return {
     model: 'deterministic single-tape Turing machine', blank: m.alphabet[BLANK],
-    alphabet: m.alphabet, start: 'q' + m.start, halt: 'q' + m.halt, initialHead: 0,
+    alphabet: m.alphabet, start: 'q' + m.start, halt: 'q' + m.halt, initialHead: SIGN,
     encoding: {
-      input: `At address 0 write ${encoded(LEFT)}, then |n| copies of ${inputUnit} for positive n or ${negativeUnit} for negative n, then ${encoded(RIGHT)}. All other cells are blank.`,
-      output: `On halt, count ${m.binary ? 'aligned blocks' : 'cells'} equal to ${returnUnit} minus those equal to ${negativeReturn}.`,
-      ...(m.binary && { blockWidth: m.binary.width, blockOrigin: 0, bitOrder: 'most significant first',
-        boundaries: { left: encoded(LEFT), right: encoded(RIGHT) }, parameter: argument,
-        blocks: m.binary.symbols.map((symbol, id) => ({ bits: encoded(id), symbol })) }),
-      registers: m.registers.map((r, i) => ({ name: r.name, internal: r.internal, positive: encoded(positive(i)), negative: encoded(negative(i)) }))
+      format: 'signed-unary', parameter: m.registers[m.input].name,
+      signAddress: SIGN, negativeSign: '1', nonnegativeSign: '0', dividerAddress: DIVIDER, dividerSymbol: '0',
+      magnitudeStart: TALLY, tallySymbol: '1', terminator: '0', haltHead: SIGN,
+      input: 'At @0 write the sign (1 for negative, 0 otherwise). Leave @1 blank. From @2 write |n| consecutive ones. Every other cell starts blank.',
+      output: 'At halt read the same field. Count consecutive ones from @2 to the first zero and apply the sign at @0. All later cells are blank. Zero has sign 0 and an empty tally.',
+      workspace: { addresses: 'negative', origin: -(m.binary?.width ?? 1),
+        registers: m.registers.slice(FIRST_PRIVATE).map((r, i) => ({ name: r.name, internal: r.internal,
+          positive: encoded(positive(i + FIRST_PRIVATE)), negative: encoded(negative(i + FIRST_PRIVATE)) })),
+        ...(m.binary && { blockWidth: m.binary.width, bitOrder: 'most significant first',
+          blocks: m.binary.symbols.map((symbol, id) => ({ bits: encoded(id), symbol })) }) }
     },
-    // Each tuple is an ordinary transition; no register operations are needed to run it.
     columns: ['state', 'read', 'write', 'move', 'next'],
     transitions: m.states.flatMap((state, i) => state.rules.flatMap((rule, read) => rule
       ? [['q' + i, m.alphabet[read], m.alphabet[rule[0]], ['L', 'S', 'R'][rule[1] + 1], 'q' + rule[2]]] : []))

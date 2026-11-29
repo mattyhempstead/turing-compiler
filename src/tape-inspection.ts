@@ -1,6 +1,6 @@
 import type { Machine } from './compiler.ts';
 import type { Frame } from './machine.ts';
-import { blockSymbol, displaySymbol } from './inspect.ts';
+import { blockSymbol, displaySymbol, publicCell, unitSymbol } from './inspect.ts';
 import { blockBits } from './binary.ts';
 
 export function setupCellInspection(viewport: HTMLElement) {
@@ -29,7 +29,7 @@ export function setupCellInspection(viewport: HTMLElement) {
       return;
     }
     const i = pos - frame.first, id = frame.cells[i];
-    const cell = displaySymbol(machine, id);
+    const cell = pos >= 0 ? publicCell(frame.io, pos, id) : machine.binary ? displaySymbol(machine, id) : unitSymbol(machine, id);
     const x = (i + 0.5) * 100 / count + '%';
     cursor.style.left = x;
     cursor.style.width = 'max(3px, ' + 100 / count + '%)';
@@ -37,7 +37,11 @@ export function setupCellInspection(viewport: HTMLElement) {
     address.textContent = 'Address @' + pos.toLocaleString().replace('-', '−') + (pos === frame.head ? ' · under head' : '');
     symbol.textContent = (machine.binary ? 'Bit ' : 'Code ') + id;
     symbol.dataset.kind = cell.kind;
-    if (machine.binary && frame.blocks) {
+    if (pos >= 0) {
+      label.textContent = cell.label;
+      raw.textContent = 'I/O field';
+      meaning.textContent = cell.meaning;
+    } else if (machine.binary && frame.blocks) {
       const width = machine.binary.width, block = Math.floor(pos / width), start = block * width;
       const code = frame.blocks.codes[block - frame.blocks.first];
       const decoded = blockSymbol(machine, code, block === frame.blocks.rewriting);

@@ -1,5 +1,6 @@
 import type { Machine } from './compiler.ts';
-import { blockSymbol, displaySymbol } from './inspect.ts';
+import { registerForSymbol } from './compiler.ts';
+import { blockSymbol, displaySymbol, publicCell, unitSymbol } from './inspect.ts';
 import { blockBits } from './binary.ts';
 import type { Frame } from './machine.ts';
 import { setupCellInspection } from './tape-inspection.ts';
@@ -14,9 +15,7 @@ function ink(m: Machine, id: number) {
   if (m.binary) return '#9bcbb4';
   if (id <= 2) return '#e2e9d5';
   if (id <= 4) return '#efc575';
-  const register = Math.floor((id - 5) / 2);
-  if (register === m.input) return '#86c5b6';
-  if (register === m.output) return '#c7b1e4';
+  const register = registerForSymbol(id);
   return workColors[register % workColors.length];
 }
 
@@ -57,10 +56,12 @@ export function setupTapeView(root: HTMLElement, requestRadius: (radius: number)
     }
     cells.forEach(({ cell, index, code, label }, i) => {
       const id = frame?.cells[i];
-      const data = machine && id !== undefined ? displaySymbol(machine, id) : undefined;
-      const active = frame?.head === first + i;
-      const address = '@' + position(first + i);
-      const contents = data ? (machine?.binary ? ', bit ' + id : ', code ' + id + ', ' + data.label) : ', unloaded';
+      const pos = first + i;
+      const data = machine && frame && id !== undefined ? pos >= 0 ? publicCell(frame.io, pos, id)
+        : machine.binary ? displaySymbol(machine, id) : unitSymbol(machine, id) : undefined;
+      const active = frame?.head === pos;
+      const address = '@' + position(pos);
+      const contents = data ? (machine?.binary ? ', bit ' : ', code ') + id + ', ' + data.label : ', unloaded';
       cell.className = 'cell' + (active ? ' active' : '');
       cell.dataset.kind = data?.kind ?? 'blank';
       cell.setAttribute('aria-label', 'Cell ' + address + contents + (active ? ', under head' : ''));
@@ -70,21 +71,30 @@ export function setupTapeView(root: HTMLElement, requestRadius: (radius: number)
     });
   }
 
-  function drawBlocks(m: Machine, width: number, blocks: NonNullable<Frame['blocks']>, first: number, count: number) {
+  function drawGroups(m: Machine, f: Frame) {
+    const width = m.binary!.width, blocks = f.blocks!;
+    const first = f.first, end = first + f.cells.length;
     strip.style.gridTemplateColumns = grid.style.gridTemplateColumns;
-    if (strip.children.length !== blocks.codes.length) {
-      strip.replaceChildren(...blocks.codes.map(() => document.createElement('span')));
-    }
+    const groups: { start: number; stop: number; label: string; kind: string }[] = [];
     blocks.codes.forEach((code, i) => {
       const block = blocks.first + i, start = block * width;
-      const visible = Math.min(first + count, start + width) - Math.max(first, start);
-      const label = blockSymbol(m, code, block === blocks.rewriting);
+      const { kind, label } = blockSymbol(m, code, block === blocks.rewriting);
+      groups.push({ start, stop: start + width, kind, label: blockBits(code, width) + ' · ' + label });
+    });
+    for (let pos = Math.max(first, 0); pos < end; pos++) {
+      const { label, kind } = publicCell(f.io, pos, f.cells[pos - first]);
+      const previous = groups.at(-1);
+      if (previous && previous.label === label) previous.stop++;
+      else groups.push({ start: pos, stop: pos + 1, label, kind });
+    }
+    if (strip.children.length !== groups.length) strip.replaceChildren(...groups.map(() => document.createElement('span')));
+    groups.forEach(({ start, stop, kind, label }, i) => {
       const item = strip.children[i] as HTMLElement;
-      item.style.gridColumn = 'span ' + visible;
+      item.style.gridColumn = 'span ' + (Math.min(stop, end) - Math.max(start, first));
       item.classList.toggle('continues-left', start < first);
-      item.classList.toggle('continues-right', start + width > first + count);
-      item.dataset.kind = label.kind;
-      item.textContent = blockBits(code, width) + ' · ' + label.label;
+      item.classList.toggle('continues-right', stop > end);
+      item.dataset.kind = kind;
+      item.textContent = label;
     });
   }
 
@@ -103,9 +113,10 @@ export function setupTapeView(root: HTMLElement, requestRadius: (radius: number)
     const values = frame?.cells ?? [];
     for (let i = 0; i < values.length;) {
       const start = i, id = values[i++];
-      while (i < values.length && values[i] === id) i++;
-      if (id !== 0 && machine) {
-        context.fillStyle = ink(machine, id);
+      while (i < values.length && values[i] === id && first + i !== 0) i++;
+      if (id !== 0 && machine && frame) {
+        context.fillStyle = first + start < 0 ? ink(machine, id)
+          : frame.io.phase === 'output' || frame.io.phase === 'returning' ? '#c7b1e4' : '#86c5b6';
         context.fillRect(start * pitch, top, Math.max(1 / ratio, (i - start) * pitch), band);
       }
     }
@@ -161,7 +172,7 @@ export function setupTapeView(root: HTMLElement, requestRadius: (radius: number)
       canvas.setAttribute('aria-label', 'Tape overview from cell ' + first + ' to ' + last + '. ' + headText);
     } else {
       drawCells(count, first);
-      if (machine?.binary && frame?.blocks) drawBlocks(machine, machine.binary.width, frame.blocks, first, count);
+      if (machine?.binary && frame?.blocks) drawGroups(machine, frame);
     }
     inspectCell(machine, frame);
   }

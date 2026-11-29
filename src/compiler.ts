@@ -1,11 +1,16 @@
 import { parseProgram, SourceError } from './language.ts';
 import type { Comparison, Expr, Statement, Test } from './language.ts';
 import { toBinary } from './binary.ts';
+import { installUnaryIO } from './unary.ts';
+import type { UnaryOperation } from './unary.ts';
 
 export const BLANK = 0, LEFT = 1, RIGHT = 2;
 const MARK_POS = 3, MARK_NEG = 4;
-export const positive = (register: number) => 5 + 2 * register;
-export const negative = (register: number) => 6 + 2 * register;
+// The parameter and return value share the public tally. Only private registers have tags.
+export const FIRST_PRIVATE = 2;
+export const positive = (register: number) => 5 + 2 * (register - FIRST_PRIVATE);
+export const negative = (register: number) => positive(register) + 1;
+export const registerForSymbol = (id: number) => FIRST_PRIVATE + Math.floor((id - 5) / 2);
 export type Direction = -1 | 0 | 1;
 export type Rule = [write: number, move: Direction, next: number];
 export type State = { label: string; line: number; rules: (Rule | null)[]; writingBlock?: true };
@@ -15,6 +20,7 @@ export type Machine = {
   alphabet: string[]; registers: Register[]; states: State[]; start: number; halt: number;
   input: number; output: number; transitions: number;
   binary?: { width: number; symbols: string[] };
+  returnStart?: number;
 };
 type Label = { pc: number };
 type Action =
@@ -167,18 +173,25 @@ function lower(source: string) {
     }
   }
   statements(program.body);
-  store(output, program.result, program.returnLine);
+  const returnStart = instructions.length;
+  if (program.result.kind === 'var') {
+    const src = variable(program.result.name);
+    if (src !== input) emit({ op: 'move', src, dst: output }, program.returnLine);
+  } else {
+    store(output, program.result, program.returnLine);
+  }
   emit({ op: 'halt' }, program.returnLine);
-  return { instructions, registers, input, output };
+  return { instructions, registers, input, output, returnStart };
 }
 
-// Each signed unit is a tape symbol identifying its register. All instruction
-// boundaries have the head at the left sentinel. Only the table below executes.
+// Private units carry register tags. Instructions meet at the workspace boundary.
 export function compile(source: string, mode: TapeMode = 'binary'): Machine {
-  const { instructions, registers, input, output } = lower(source);
-  const alphabet = ['□', '⊢', '⊣', 'mark+', 'mark−',
-    ...registers.flatMap((_, i) => ['r' + i + '+', 'r' + i + '−'])];
+  const { instructions, registers, input, output, returnStart } = lower(source);
+  const alphabet = ['0', '1', '⊣', 'mark+', 'mark−',
+    ...registers.slice(FIRST_PRIVATE).flatMap((_, i) => ['r' + (i + FIRST_PRIVATE) + '+', 'r' + (i + FIRST_PRIVATE) + '−'])];
   const states: State[] = [];
+  const ports: UnaryOperation[] = [];
+  const external = (reg: number) => reg === input || reg === output;
   let line = 1;
   function state(name: string) {
     if ((states.length + 1) * alphabet.length > 600_000) {
@@ -188,7 +201,8 @@ export function compile(source: string, mode: TapeMode = 'binary'): Machine {
     return states.length - 1;
   }
   const rule = (q: number, read: number, write: number, move: Direction, next: number) => {
-    states[q].rules[read] = [write, move, next];
+    // Working storage grows towards negative addresses. Public I/O grows right.
+    states[q].rules[read] = [write, move === 0 ? 0 : move === 1 ? -1 : 1, next];
   };
   const keep = (q: number, read: number, move: Direction, next: number) => rule(q, read, read, move, next);
   function scan(q: number, direction: Direction) {
@@ -204,6 +218,7 @@ export function compile(source: string, mode: TapeMode = 'binary'): Machine {
     return q;
   }
   function unit(entry: number, reg: number, sign: number, next: number) {
+    if (external(reg)) { ports.push({ op: 'unit', entry, sign, next }); return; }
     const add = sign > 0 ? positive(reg) : negative(reg);
     const cancel = sign > 0 ? negative(reg) : positive(reg);
     const seek = state('Find opposite unit'), insert = state('Insert unit');
@@ -227,8 +242,22 @@ export function compile(source: string, mode: TapeMode = 'binary'): Machine {
       case 'unit': unit(entry, a.reg, a.sign, next); break;
       case 'clear':
       case 'move': {
-        const q = state(a.op === 'clear' ? 'Erase register units' : 'Relabel register units');
         const dst = a.op === 'clear' ? a.reg : a.dst;
+        if (external(dst)) {
+          if (a.op === 'clear') { ports.push({ op: 'clear', entry, next }); break; }
+          // Consume the source and append each unit straight to the public tally.
+          const loop = state('Find return unit'), find = state('Read source unit');
+          const plus = state('Append positive unit'), minus = state('Append negative unit');
+          ports.push({ op: 'clear', entry, next: loop });
+          keep(loop, LEFT, 1, find); scan(find, 1);
+          rule(find, positive(a.src), BLANK, -1, home(plus));
+          rule(find, negative(a.src), BLANK, -1, home(minus));
+          keep(find, RIGHT, -1, home(next));
+          ports.push({ op: 'append', entry: plus, sign: 1, next: loop },
+            { op: 'append', entry: minus, sign: -1, next: loop });
+          break;
+        }
+        const q = state(a.op === 'clear' ? 'Erase register units' : 'Relabel register units');
         keep(entry, LEFT, 1, q); scan(q, 1);
         rule(q, positive(dst), BLANK, 1, q); rule(q, negative(dst), BLANK, 1, q);
         if (a.op === 'move') {
@@ -239,6 +268,12 @@ export function compile(source: string, mode: TapeMode = 'binary'): Machine {
         break;
       }
       case 'add': {
+        if (external(a.src)) {
+          const plus = state('Add input unit'), minus = state('Subtract input unit');
+          ports.push({ op: 'copy', entry, plus, minus, next });
+          unit(plus, a.dst, a.sign, entry); unit(minus, a.dst, -a.sign, entry);
+          break;
+        }
         const q = state('Find source unit'), restore = state('Restore source units');
         const plus = state('Add copied unit'), minus = state('Subtract copied unit');
         keep(entry, LEFT, 1, q); scan(q, 1);
@@ -254,6 +289,10 @@ export function compile(source: string, mode: TapeMode = 'binary'): Machine {
         break;
       }
       case 'branch': {
+        if (external(a.reg)) {
+          ports.push({ op: 'branch', entry, minus: a.minus.pc, zero: a.zero.pc, plus: a.plus.pc });
+          break;
+        }
         const q = state('Read register sign');
         keep(entry, LEFT, 1, q); scan(q, 1);
         keep(q, positive(a.reg), -1, home(a.plus.pc)); keep(q, negative(a.reg), -1, home(a.minus.pc));
@@ -262,7 +301,7 @@ export function compile(source: string, mode: TapeMode = 'binary'): Machine {
       }
     }
   }
-  const machine = { alphabet, registers, states, input, output, start: 0, halt: instructions.length - 1,
+  const machine = { alphabet, registers, states, input, output, returnStart, start: 0, halt: instructions.length - 1,
     transitions: states.reduce((total, s) => total + s.rules.filter(Boolean).length, 0) };
-  return mode === 'binary' ? toBinary(machine) : machine;
+  return installUnaryIO(mode === 'binary' ? toBinary(machine) : machine, ports);
 }

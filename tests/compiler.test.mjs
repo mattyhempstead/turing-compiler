@@ -4,7 +4,7 @@ import test from 'node:test';
 import { compile, negative, positive } from '../src/compiler.ts';
 import { Simulator, exportMachine } from '../src/machine.ts';
 import { examples } from '../src/examples.ts';
-import { alphabetRows, displaySymbol, inspectorIndex, nextTransition, pageRules, rulesPerPage } from '../src/inspect.ts';
+import { alphabetRows, displaySymbol, publicCell, inspectorIndex, nextTransition, pageRules, rulesPerPage } from '../src/inspect.ts';
 
 function simulate(machine, input) {
   const sim = new Simulator(machine, input);
@@ -20,6 +20,8 @@ test('the same compiled machines agree with CPython across inputs and branches',
     'def main(n):\n    x = 0\n    if n < 0:\n        x = n\n    if x:\n        x += 3\n    return x',
     'def main(n):\n    i = -1\n    total = 0\n    for i in range(n):\n        n -= 2\n        total += i\n        i = 9\n    return total + i + n',
     'def main(n):\n    return -12 + 19 - n',
+    'def main(n):\n    n += n\n    n -= 3\n    n = 1 - n\n    n += -1\n    return n',
+    'def main(n):\n    for n in range(n):\n        n += 2\n    return n',
     ...['==', '!=', '<', '<=', '>', '>='].map(op =>
       `def main(n):\n    if n + 1 ${op} 2:\n        r = -1\n    else:\n        r = 1\n    return r`)
   ];
@@ -44,24 +46,18 @@ test('the same compiled machines agree with CPython across inputs and branches',
   }
 });
 
-test('exported rules run in a separate symbol-only tape interpreter', () => {
-  const artifact = JSON.parse(JSON.stringify(exportMachine(compile(examples[0].source, 'multi'))));
-  const delta = new Map(artifact.transitions.map(([q, read, write, move, next]) =>
-    [q + ':' + read, { write, move, next }]));
-  assert.equal(delta.size, artifact.transitions.length, 'deterministic transition keys');
-  const arg = artifact.encoding.registers.find(r => r.name === 'n');
-  const result = artifact.encoding.registers.find(r => r.internal && r.name === 'return');
-  const cells = new Map(['⊢', arg.positive, arg.positive, arg.positive, '⊣'].map((s,i) => [i,s]));
-  let head = 0, state = artifact.start;
-  for (let steps = 0; state !== artifact.halt && steps < 100_000; steps++) {
-    const rule = delta.get(state + ':' + (cells.get(head) ?? artifact.blank));
-    assert.ok(rule);
-    cells.set(head, rule.write);
-    head += { L: -1, S: 0, R: 1 }[rule.move];
-    state = rule.next;
+test('all built-in two-symbol examples stay within their former machine and trace sizes', () => {
+  const baselines = [
+    [950, 1744, 10400], [1305, 2402, 3634], [2242, 4108, 2350],
+    [5818, 10938, 183540], [1422, 2666, 7790]
+  ];
+  for (const [i, example] of examples.entries()) {
+    const [states, rules, steps] = baselines[i];
+    const m = compile(example.source), sim = new Simulator(m, example.input);
+    assert.ok(m.states.length <= states && m.transitions <= rules, example.name);
+    while (!sim.halted && sim.steps < steps) sim.step();
+    assert.ok(sim.halted, example.name + ' at its default input');
   }
-  assert.equal(state, artifact.halt);
-  assert.equal([...cells.values()].filter(s => s === result.positive).length, 6);
 });
 
 test('unsupported code and potentially unassigned variables get source diagnostics', () => {
@@ -95,8 +91,8 @@ test('changing tape zoom reveals real cells and preserves the running or halted 
   assert.equal(wide.cells.length, 2049);
   assert.equal(wide.cells[1024], wide.read);
   assert.deepEqual(wide.cells, Array.from({ length: 2049 }, (_, i) => sim.read(wide.first + i)));
-  assert.equal(m.alphabet[wide.cells[40 - wide.first]], 'r0−');
-  assert.equal(m.alphabet[wide.cells[41 - wide.first]], '⊣');
+  assert.equal(wide.cells[41 - wide.first], 1);
+  assert.equal(wide.cells[42 - wide.first], 0);
   assert.deepEqual(sim.frame(), close);
   while (!sim.halted) sim.step();
   assert.equal(sim.frame(2).output, 0);
@@ -115,60 +111,79 @@ test('pages of transitions cover the entire exported table once, in order', () =
   }
 });
 
-test('input snapshots and signed return counts describe the actual tape on every step', () => {
-  const m = compile('def main(amount):\n    answer = -amount\n    amount = 0\n    return answer', 'multi');
-  for (const input of [-4, 0, 4]) {
-    const sim = new Simulator(m, input);
-    const initial = sim.frame(8);
-    const start = -initial.first;
-    const sign = input < 0 ? negative(m.input) : positive(m.input);
-    assert.deepEqual(initial.cells.slice(start, start + Math.abs(input) + 2),
-      [1, ...Array(Math.abs(input)).fill(sign), 2]);
-    let sawReturnBeforeHalt = false;
-    for (;;) {
-      const f = sim.frame(2);
-      const units = [...sim.tape.values()];
-      assert.equal(f.input, input);
-      assert.deepEqual(f.symbolCounts, m.alphabet.map((_, id) => id === 0 ? Infinity : units.filter(unit => unit === id).length));
-      assert.equal(f.positiveReturnCells, units.filter(id => id === positive(m.output)).length);
-      assert.equal(f.negativeReturnCells, units.filter(id => id === negative(m.output)).length);
-      if (sim.halted) {
-        assert.equal(f.output, input === 0 ? 0 : -input);
-        assert.equal(f.output, f.positiveReturnCells - f.negativeReturnCells);
-        break;
+test('live annotations read the actual I/O cells even when the head and viewport are elsewhere', () => {
+  for (const mode of ['binary', 'multi']) {
+    const m = compile('def main(amount):\n    answer = -amount\n    amount = 0\n    return answer', mode);
+    for (const input of [-4, 0, 4]) {
+      const sim = new Simulator(m, input);
+      const initial = sim.frame(8);
+      assert.equal(initial.head, 0);
+      assert.equal(initial.io.phase, 'input');
+      assert.ok([...sim.tape.keys()].every(pos => pos >= 0));
+      assert.deepEqual(initial.cells.slice(-initial.first, -initial.first + Math.abs(input) + 3),
+        [Number(input < 0), 0, ...Array(Math.abs(input)).fill(1), 0]);
+      let sawGap = false, sawReturn = false, sawWorkspace = false;
+      for (;;) {
+        const f = sim.frame(2), units = [...sim.tape.values()];
+        const tally = [...sim.tape].filter(([position, symbol]) => position >= 2 && symbol === 1).length;
+        let prefix = 0;
+        while (sim.read(2 + prefix) === 1) prefix++;
+        assert.equal(f.input, input);
+        assert.deepEqual(f.symbolCounts, m.alphabet.map((_, id) => id === 0 ? Infinity : units.filter(unit => unit === id).length));
+        assert.equal(f.io.sign, sim.read(0));
+        assert.equal(f.io.divider, 0);
+        assert.deepEqual(f.io.bits, f.io.bits.map((_, i) => sim.read(2 + i)));
+        assert.equal(f.io.tally, tally);
+        assert.equal(f.io.contiguous, tally === prefix);
+        sawWorkspace ||= f.first + f.cells.length <= 0;
+        sawReturn ||= f.io.phase === 'returning';
+        if (!f.io.contiguous) {
+          sawGap = true;
+          assert.equal(publicCell(f.io, 2 + prefix, 0).label, 'copy gap');
+        }
+        if (sim.halted) {
+          assert.equal(f.head, 0);
+          assert.equal(f.io.phase, 'output');
+          assert.ok(f.io.contiguous);
+          assert.equal(f.output, input === 0 ? 0 : -input);
+          assert.equal(f.output, f.io.sign ? -prefix : prefix);
+          break;
+        }
+        assert.equal(f.output, null);
+        assert.ok(sim.steps < 20_000);
+        sim.step();
       }
-      assert.equal(f.output, null);
-      sawReturnBeforeHalt ||= f.positiveReturnCells + f.negativeReturnCells > 0;
-      assert.ok(sim.steps < 20_000);
-      sim.step();
+      assert.ok(sawReturn);
+      if (input !== 0) assert.ok(sawGap && sawWorkspace);
     }
-    if (input !== 0) assert.ok(sawReturnBeforeHalt);
   }
 });
 
-test('cell details identify input, return, work, copy marks and boundaries by their symbols', () => {
+test('cell details distinguish the public field from private scratch symbols', () => {
   const m = compile('def main(work):\n    total = work\n    return total', 'multi');
   const temp = m.registers.findIndex(r => r.internal && r.name === 'work');
   const local = m.registers.findIndex(r => r.name === 'total');
   const meaning = id => displaySymbol(m, id).meaning;
-  assert.equal(displaySymbol(m, negative(m.input)).kind, 'input');
-  assert.match(meaning(negative(m.input)), /−1 to work, the input parameter/);
-  assert.match(meaning(positive(m.output)), /1 to the value returned at halt/);
+  const io = new Simulator(m, -2).frame().io;
+  assert.match(publicCell(io, 0, 1).meaning, /negative/);
+  assert.equal(publicCell(io, 1, 0).label, 'divider');
+  assert.equal(publicCell(io, 3, 1).label, 'tally');
+  assert.equal(publicCell(io, 4, 0).label, 'end');
+  assert.equal(publicCell(io, 5, 0).label, 'blank');
   assert.match(meaning(negative(temp)), /temporary storage/);
   assert.match(meaning(positive(local)), /program variable total/);
   assert.match(meaning(0), /Blank/);
-  assert.match(meaning(1), /head starts here/);
-  assert.match(meaning(2), /Right boundary/);
+  assert.match(meaning(1), /one tally mark/);
+  assert.match(meaning(2), /end of the workspace/);
   assert.match(meaning(3), /positive unit marked/);
   assert.match(meaning(4), /negative unit marked/);
 });
 
-test('the symbol key decodes every tape code, including symbols absent at startup', () => {
+test('the symbol key explains every physical symbol, including unused-at-start workspace tags', () => {
   const m = compile(examples[0].source, 'multi');
   const sim = new Simulator(m, 2);
-  assert.deepEqual([0, 1, 2, 3].map(address => sim.read(address)), [1, 5, 5, 2]);
-  const labels = ['blank', 'start', 'end', 'mark+', 'mark−', '+1 n', '−1 n',
-    '+1 [return]', '−1 [return]', '+1 [work]', '−1 [work]', '+1 total', '−1 total'];
+  assert.deepEqual([0, 1, 2, 3, 4].map(address => sim.read(address)), [0, 0, 1, 1, 0]);
+  const labels = ['blank', 'one / origin', 'end', 'mark+', 'mark−', '+1 [work]', '−1 [work]', '+1 total', '−1 total'];
   assert.deepEqual(m.alphabet.map((_, id) => displaySymbol(m, id).label), labels);
   const rows = alphabetRows(m).match(/<tr>.*?<\/tr>/g);
   assert.equal(rows.length, m.alphabet.length);

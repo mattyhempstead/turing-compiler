@@ -1,6 +1,8 @@
 import type { Machine, Rule } from './compiler.ts';
-import type { Frame } from './machine.ts';
+import { registerForSymbol } from './compiler.ts';
+import type { Frame, TapeIO } from './machine.ts';
 import { blockBits } from './binary.ts';
+import { SIGN, DIVIDER, TALLY } from './unary.ts';
 
 export type Tab = 'diagram' | 'table' | 'trace';
 export const rulesPerPage = 25;
@@ -10,27 +12,39 @@ const dir = ['Left', 'Stay', 'Right'];
 const moveLetter = ['L', 'S', 'R'];
 const specialSymbols = [
   { label: 'blank', kind: 'blank', meaning: 'Blank cell. It holds no units.' },
-  { label: 'start', kind: 'boundary', meaning: 'Left boundary of working storage. The head starts here.' },
-  { label: 'end', kind: 'boundary', meaning: 'Right boundary of working storage. It moves as the machine makes room.' },
+  { label: 'origin', kind: 'boundary', meaning: 'Workspace boundary nearest the I/O field.' },
+  { label: 'end', kind: 'boundary', meaning: 'Far end of the workspace. It moves left as the machine makes room.' },
   { label: 'mark+', kind: 'mark', meaning: 'A positive unit marked while the machine copies it.' },
   { label: 'mark−', kind: 'mark', meaning: 'A negative unit marked while the machine copies it.' }
 ];
 const bits = [
-  { label: 'blank bit', kind: 'blank', meaning: 'Unwritten cells hold 0. Zeros also occur inside encoded values.' },
-  { label: 'set bit', kind: 'bit', meaning: 'Its place in a block determines the value it contributes.' }
+  { label: 'blank bit', kind: 'blank', meaning: 'Blank cells hold 0. In the I/O field it can mark a nonnegative sign, the divider, or the end of the tally.' },
+  { label: 'set bit', kind: 'bit', meaning: 'At @0 it means negative. From @2 it is one tally mark. At negative addresses it is part of a workspace block.' }
 ];
 export function displaySymbol(m: Machine, id: number) {
-  return m.binary ? bits[id] : unitSymbol(m, id);
+  if (m.binary) return bits[id];
+  if (id === 1) return { label: 'one / origin', kind: 'bit', meaning: 'At @0 it means negative. From @2 it is one tally mark. In the workspace it marks the origin.' };
+  if (id === 0) return { ...bits[0], label: 'blank' };
+  return unitSymbol(m, id);
+}
+export function publicCell(io: TapeIO, address: number, id: number) {
+  const kind = io.phase === 'output' || io.phase === 'returning' ? 'return' : 'input';
+  if (address === SIGN) return { kind, label: id ? 'sign −' : 'sign +',
+    meaning: 'Sign of the I/O value. A 1 means negative and a 0 means zero or positive.' };
+  if (address === DIVIDER) return { kind: 'boundary', label: 'divider', meaning: 'This fixed zero separates the sign from the tally. Start counting at @2.' };
+  if (id) return { kind, label: 'tally', meaning: 'One tally mark. Count the consecutive ones from @2, then apply the sign at @0.' };
+  if (io.contiguous && address === TALLY + io.tally) return { kind: 'boundary', label: 'end', meaning: 'First blank after the tally. Stop counting here.' };
+  if (!io.contiguous && address <= TALLY + io.tally) return { kind: 'mark', label: 'copy gap', meaning: 'The machine temporarily moves this zero through the tally to track which units it has copied.' };
+  return { kind: 'blank', label: 'blank', meaning: 'Unused space beyond the current tally.' };
 }
 export function unitSymbol(m: Machine, id: number) {
   if (id < specialSymbols.length) return specialSymbols[id];
   const unit = id - specialSymbols.length;
-  const index = Math.floor(unit / 2), reg = m.registers[index];
+  const reg = m.registers[registerForSymbol(id)];
   const name = reg.internal ? '[' + reg.name + ']' : reg.name;
   const sign = unit % 2 === 0 ? '+1' : '−1';
-  const kind = index === m.input ? 'input' : index === m.output ? 'return' : reg.internal ? 'temporary' : 'local';
-  const target = { input: name + ', the input parameter', return: 'the value returned at halt',
-    temporary: name + ', temporary storage used while the program runs', local: 'the program variable ' + name }[kind];
+  const kind = reg.internal ? 'temporary' : 'local';
+  const target = reg.internal ? name + ', temporary storage used while the program runs' : 'the program variable ' + name;
   return { label: sign + ' ' + name, kind, meaning: 'Contributes ' + sign + ' to ' + target + '.' };
 }
 
