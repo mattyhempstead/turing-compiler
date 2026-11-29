@@ -13,6 +13,7 @@ import type { Tab } from './inspect.ts';
 import { exportMachine } from './machine.ts';
 import type { Frame } from './machine.ts';
 import { icon } from './icons.ts';
+import { setupTapeIO } from './io.ts';
 import { setupTapeView } from './tape.ts';
 import type { Command, Update } from './worker.ts';
 
@@ -42,6 +43,7 @@ let lastInspector = '', lastHighlight = '';
 const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
 const send = (cmd: Command) => worker.postMessage(cmd);
 const drawTape = setupTapeView(el('instrument'), radius => send({ type: 'tape-window', radius }));
+const drawIO = setupTapeIO(document.querySelector<HTMLElement>('.tape-io')!);
 
 const highlightLine = StateEffect.define<{ n: number; error: boolean }>();
 const highlight = StateField.define<DecorationSet>({
@@ -137,6 +139,8 @@ exampleChoice.onchange = loadExample;
 el('compile').onclick = compileCurrent;
 input.oninput = () => {
   const n = getInput();
+  frame = undefined;
+  running = false;
   if (exampleChoice.value === 'custom' && draft) draft.input = input.value;
   if (n === undefined) send({ type: 'pause', version });
   else if (phase === 'ready' || phase === 'compiling') send({ type: 'reset', version, input: n });
@@ -230,7 +234,7 @@ new ResizeObserver(() => { if (tab === 'diagram') drawInspector(); }).observe(in
 function render() {
   const ready = phase === 'ready' && !!machine && !!frame && !invalidInput;
   const status = invalidInput ? 'Check input' : phase === 'compiling' ? 'Compiling' : phase === 'error' ? 'Error' : phase === 'dirty' ? 'Modified'
-    : frame?.halted ? 'Halted' : running ? 'Running' : frame?.steps ? 'Paused' : 'Ready';
+    : !frame ? 'Loading input' : frame.halted ? 'Halted' : running ? 'Running' : frame.steps ? 'Paused' : 'Ready';
   const pill = el('status');
   pill.dataset.tone = invalidInput || phase === 'error' ? 'error' : phase === 'dirty' ? 'warning' : running ? 'running' : 'ready';
   if (pill.lastElementChild!.textContent !== status) pill.lastElementChild!.textContent = status;
@@ -241,8 +245,9 @@ function render() {
   }
   el('state').textContent = frame ? 'q' + frame.state : '—';
   el('steps').textContent = (frame?.steps ?? 0).toLocaleString();
-  el('output').textContent = frame?.output != null ? String(frame.output) : '—';
-  el('output').classList.toggle('has-output', frame?.output != null);
+  const emptyMessage = invalidInput ? 'Enter a valid whole number to load the tape.'
+    : phase === 'dirty' || phase === 'error' ? 'Compile the program to see its starting tape.' : 'Preparing the starting tape…';
+  drawIO(machine, frame, emptyMessage);
   if (frame && machine) mark(machine.states[frame.state].line);
   drawTape(machine, frame); drawInspector();
 }
@@ -251,13 +256,14 @@ worker.onmessage = ({ data }: MessageEvent<Update>) => {
   switch (data.type) {
     case 'built':
       machine = data.machine; index = inspectorIndex(machine);
-      el('param-name').textContent = machine.registers[machine.input].name;
       showTotals(machine);
       inspectState.replaceChildren(new Option('Follow tape head', ''));
       for (const [i, state] of machine.states.entries()) inspectState.add(new Option('q' + i + ' · ' + state.label, String(i)));
       showScope();
       break;
-    case 'frame': frame = data.frame; running = data.running; phase = 'ready'; render(); break;
+    case 'frame':
+      if (invalidInput || data.frame.input !== Number(input.value)) break;
+      frame = data.frame; running = data.running; phase = 'ready'; render(); break;
     case 'error':
       clearMachine(); phase = 'error';
       el('diagnostic').hidden = false;

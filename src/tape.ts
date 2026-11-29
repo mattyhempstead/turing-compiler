@@ -1,17 +1,21 @@
 import type { Machine } from './compiler.ts';
 import { displaySymbol } from './inspect.ts';
 import type { Frame } from './machine.ts';
+import { setupCellInspection } from './tape-inspection.ts';
 
 // Odd window sizes put the read/write head exactly in the middle at every scale.
 const windows = [2049, 1025, 513, 257, 129, 65, 41, 25, 17, 11, 7, 5];
 const number = new Intl.NumberFormat();
 const position = (n: number) => number.format(n).replace('-', '−');
-const unitColors = ['#86bbae', '#beabd9', '#d6ad82', '#a4bdde', '#bed38f', '#d6a3a6'];
+const workColors = ['#d6ad82', '#a4bdde', '#bed38f', '#d6a3a6'];
 
-function ink(id: number) {
+function ink(m: Machine, id: number) {
   if (id <= 2) return '#e2e9d5';
   if (id <= 4) return '#efc575';
-  return unitColors[Math.floor((id - 5) / 2) % unitColors.length];
+  const register = Math.floor((id - 5) / 2);
+  if (register === m.input) return '#86c5b6';
+  if (register === m.output) return '#c7b1e4';
+  return workColors[register % workColors.length];
 }
 
 function makeCell() {
@@ -25,6 +29,7 @@ function makeCell() {
 export function setupTapeView(root: HTMLElement, requestRadius: (radius: number) => void) {
   const get = <T extends HTMLElement>(selector: string) => root.querySelector<T>(selector)!;
   const viewport = get('.tape-viewport');
+  const inspectCell = setupCellInspection(viewport);
   const grid = get('#tape');
   const canvas = get<HTMLCanvasElement>('#tape-overview');
   const ctx = canvas.getContext('2d');
@@ -41,12 +46,13 @@ export function setupTapeView(root: HTMLElement, requestRadius: (radius: number)
   zoom.max = String(windows.length - 1);
 
   function label(id: number) {
-    return machine ? displaySymbol(machine, id) : { glyph: '□', name: '' };
+    return machine ? displaySymbol(machine, id) : { glyph: '□', name: '', kind: 'blank' };
   }
 
   function drawCells(count: number, first: number) {
     if (cells.length !== count) {
       cells = Array.from({ length: count }, makeCell);
+      cells.forEach(({ cell }, i) => { cell.dataset.slot = String(i); });
       grid.replaceChildren(...cells.map(c => c.cell));
       grid.style.gridTemplateColumns = 'repeat(' + count + ', minmax(0, 1fr))';
     }
@@ -56,8 +62,8 @@ export function setupTapeView(root: HTMLElement, requestRadius: (radius: number)
       const active = frame?.head === first + i;
       const description = 'Cell ' + position(first + i) + ', ' + data.glyph + (data.name ? ' ' + data.name : '') + (active ? ', under head' : '');
       cell.className = 'cell' + (id === 0 ? ' blank' : '') + (active ? ' active' : '');
+      cell.dataset.kind = data.kind;
       cell.setAttribute('aria-label', description);
-      cell.title = description;
       index.textContent = position(first + i);
       glyph.textContent = data.glyph;
       register.textContent = data.name;
@@ -81,8 +87,8 @@ export function setupTapeView(root: HTMLElement, requestRadius: (radius: number)
     for (let i = 0; i < values.length;) {
       const start = i, id = values[i++];
       while (i < values.length && values[i] === id) i++;
-      if (id !== 0) {
-        context.fillStyle = ink(id);
+      if (id !== 0 && machine) {
+        context.fillStyle = ink(machine, id);
         context.fillRect(start * pitch, top, Math.max(1 / ratio, (i - start) * pitch), band);
       }
     }
@@ -129,6 +135,7 @@ export function setupTapeView(root: HTMLElement, requestRadius: (radius: number)
     } else {
       drawCells(count, first);
     }
+    inspectCell(machine, frame);
   }
 
   function choose(next: number, useAuto: boolean) {
@@ -151,13 +158,6 @@ export function setupTapeView(root: HTMLElement, requestRadius: (radius: number)
   zoomOut.onclick = () => choose(level - 1, false);
   zoomIn.onclick = () => choose(level + 1, false);
   auto.onclick = fit;
-  canvas.onpointermove = event => {
-    if (!frame || frame.cells.length !== windows[level]) return;
-    const i = Math.floor(event.offsetX / width * frame.cells.length);
-    if (i < 0 || i >= frame.cells.length) return;
-    const data = label(frame.cells[i]);
-    canvas.title = 'Cell ' + position(frame.first + i) + ' · ' + data.glyph + (data.name ? ' ' + data.name : '');
-  };
   fit();
   new ResizeObserver(([entry]) => {
     width = entry.contentRect.width;

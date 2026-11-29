@@ -18,7 +18,7 @@
   <main>
     <section class="intro" aria-labelledby="page-title">
       <div><h1 id="page-title">Compiler playground</h1>
-        <p>Write Python, compile it to a Turing machine, and watch the tape move.</p></div>
+        <p>Compile Python to a Turing machine, then press Run to see what <code>main</code> returns.</p></div>
       <div class="example-control"><label for="examples">Example program</label>
         <div class="select-wrap example-select"><i data-icon="layers"></i><select id="examples"></select><i data-icon="down"></i></div></div>
     </section>
@@ -30,8 +30,9 @@
         <div id="editor"></div>
         <div id="diagnostic" role="alert" hidden></div>
         <div class="source-actions">
-          <div class="input-control"><label for="machine-input">Input <code id="param-name">n</code></label>
-            <input id="machine-input" type="text" inputmode="text" value="4" autocomplete="off" spellcheck="false" aria-describedby="input-error"></div>
+          <div class="input-control"><label for="machine-input">Program input</label>
+            <div class="function-call"><span aria-hidden="true">main(</span><input id="machine-input" type="text" inputmode="text" value="4" autocomplete="off" spellcheck="false" aria-describedby="input-hint input-error"><span aria-hidden="true">)</span></div>
+            <small id="input-hint">Changing the argument starts a fresh tape.</small></div>
           <button id="compile" class="button dark" title="Compile program (Ctrl or Command + Enter)"><i data-icon="compile"></i>Compile</button>
         </div>
         <div id="input-error" role="alert" hidden></div>
@@ -50,19 +51,28 @@
               <button type="button" id="zoom-auto" title="Reset tape zoom to fit this screen" aria-label="Reset tape zoom">Auto</button>
             </div>
           </div>
-          <div class="tape-viewport">
-            <div id="tape" role="list" aria-label="Tape cells"></div>
-            <canvas id="tape-overview" role="img" aria-label="Tape overview" hidden></canvas>
-          </div>
-          <div class="tape-axis"><span id="tape-first" title="First visible cell"></span>
-            <div class="head-pointer"><i aria-hidden="true"></i><span id="head-position">Head @ 0</span></div>
-            <span id="tape-last" title="Last visible cell"></span>
+          <div class="tape-surface">
+            <div class="tape-viewport" tabindex="0" role="group" aria-label="Inspect tape cells" aria-describedby="tape-hint tape-keys">
+              <div id="tape" role="list" aria-label="Tape cells"></div>
+              <canvas id="tape-overview" role="img" aria-label="Tape overview" hidden></canvas>
+              <div id="cell-cursor" aria-hidden="true" hidden></div>
+            </div>
+            <div class="tape-axis"><span id="tape-first" title="First visible cell"></span>
+              <div class="head-pointer"><i aria-hidden="true"></i><span id="head-position">Head @ 0</span></div>
+              <span id="tape-last" title="Last visible cell"></span>
+            </div>
+            <div id="cell-tip" role="tooltip" hidden>
+              <div class="tip-heading"><strong id="tip-position"></strong><code id="tip-symbol"></code></div>
+              <span id="tip-meaning"></span>
+            </div>
           </div>
         </div>
+        <p class="tape-hint" id="tape-hint">Hover or tap a cell to see what it holds.</p>
+        <span class="sr-only" id="tape-keys">Use the left and right arrow keys to inspect cells. Home returns to the head. Escape closes the cell details.</span>
+        <span class="sr-only" role="status" id="cell-announcement"></span>
         <dl class="readouts">
           <div><dt>Current state</dt><dd id="state">—</dd></div>
           <div><dt>Steps</dt><dd id="steps">0</dd></div>
-          <div><dt>Output</dt><dd id="output">—</dd></div>
         </dl>
         <div class="transport">
           <div class="playback">
@@ -73,6 +83,21 @@
           <div class="speed-control"><label for="speed">Speed</label><div class="select-wrap speed-select"><select id="speed">
             <option value="0">Slow</option><option value="1" selected>Normal</option><option value="2">Fast</option><option value="3">Turbo</option>
           </select><i data-icon="down"></i></div></div>
+        </div>
+        <div class="tape-io" role="group" aria-label="How input and output use the tape">
+          <section class="io-side" aria-labelledby="input-title">
+            <div class="io-heading"><h3 id="input-title"><i class="io-key input-key" aria-hidden="true"></i>Input at start</h3><code id="input-binding"></code></div>
+            <div class="io-chips" id="input-encoding" aria-hidden="true"></div>
+            <p id="input-description">Compile a program to load its input.</p>
+          </section>
+          <section class="io-side" aria-labelledby="output-title">
+            <div class="io-heading"><h3 id="output-title"><i class="io-key return-key" aria-hidden="true"></i>Output at halt</h3>
+              <div class="result-readout"><code id="result-call"></code><output id="output" aria-labelledby="output-title">Pending</output></div></div>
+            <div class="io-chips return-counts" id="return-counts" hidden>
+              <span class="io-term"><b id="positive-count">0</b> positive</span><span>−</span><span class="io-term"><b id="negative-count">0</b> negative</span>
+            </div>
+            <p id="output-description">Run to the end to read the result.</p>
+          </section>
         </div>
       </section>
       <section class="panel inspector" aria-labelledby="inspector-title">
@@ -115,7 +140,9 @@
       <h3>Supported Python</h3><ul><li>Signed decimal integers, variables, parentheses, <code>+</code>, <code>-</code>, <code>+=</code>, and <code>-=</code>.</li>
       <li>All six integer comparisons, integer truth tests, and <code>True</code> or <code>False</code> conditions.</li><li>Nested <code>if</code>, <code>elif</code>, <code>else</code>, <code>while</code>, and <code>for i in range(stop)</code>. A range evaluates its bound once.</li>
       <li>Comments and <code>pass</code>. Assign a variable on every path before reading it.</li></ul>
-      <h3>Reading the tape</h3><p>The head reads one symbol, writes one symbol, and moves left, right, or stays. <code>⊢</code> and <code>⊣</code> mark the start and end of working storage. <code>□</code> is blank. Each <code>1</code> or <code>−1</code> is one signed unit of the register named beneath it. Brackets identify internal registers. Dots mark units being copied. Short inputs are easiest to follow.</p>
+      <h3>How numbers use the tape</h3><p>Calling <code>main(3)</code> puts three <code>1</code> cells between <code>⊢</code> and <code>⊣</code>. They carry the name of the input parameter. With <code>main(-3)</code> the three cells hold <code>−1</code>. With <code>main(0)</code> the markers start next to each other.</p>
+      <p>The program’s <code>return</code> statement writes signed units tagged <code>[return]</code>. When the machine halts, count those cells across the whole tape. For example, three negative return cells give an output of <code>-3</code>. With no <code>[return]</code> cells, the result is zero.</p>
+      <h3>Reading the tape</h3><p>The head reads one symbol, writes one symbol, and moves left, right, or stays. <code>⊢</code> and <code>⊣</code> mark the start and end of working storage. <code>□</code> is blank. Brackets identify internal registers. Dots mark units being copied. Hover, tap, or focus the tape and use the arrow keys to inspect a cell.</p>
       <p>Use the tape zoom slider to see up to 2,049 cells around the head. At wide zoom levels, colored bands show written cells. The marker identifies the symbol under the head. Auto restores a comfortable cell size for your screen.</p>
       <p>The inspector counts the states, transition rules, and distinct tape symbols in the compiled machine. The step counter advances each time a rule executes, even if the machine has used that rule before. Open Transitions to browse every rule or select one state. Follow tape head tracks the current state, and Trace shows the latest 40 moves. Export JSON includes the complete machine and its input and output encoding.</p>
     </div>

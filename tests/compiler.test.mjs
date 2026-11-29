@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import test from 'node:test';
-import { compile } from '../src/compiler.ts';
+import { compile, negative, positive } from '../src/compiler.ts';
 import { Simulator, exportMachine } from '../src/machine.ts';
 import { examples } from '../src/examples.ts';
-import { inspectorIndex, pageRules, rulesPerPage } from '../src/inspect.ts';
+import { cellMeaning, displaySymbol, inspectorIndex, pageRules, rulesPerPage } from '../src/inspect.ts';
 
 function simulate(machine, input) {
   const sim = new Simulator(machine, input);
@@ -111,4 +111,50 @@ test('pages of transitions cover the entire exported table once, in order', () =
     assert.deepEqual(listed.flat().map(({ state, read }) => ['q' + state, m.alphabet[read]]),
       exportMachine(m).transitions.map(rule => rule.slice(0, 2)));
   }
+});
+
+test('input snapshots and signed return counts describe the actual tape on every step', () => {
+  const m = compile('def main(amount):\n    answer = -amount\n    amount = 0\n    return answer');
+  for (const input of [-4, 0, 4]) {
+    const sim = new Simulator(m, input);
+    const initial = sim.frame(8);
+    const start = -initial.first;
+    const sign = input < 0 ? negative(m.input) : positive(m.input);
+    assert.deepEqual(initial.cells.slice(start, start + Math.abs(input) + 2),
+      [1, ...Array(Math.abs(input)).fill(sign), 2]);
+    let sawReturnBeforeHalt = false;
+    for (;;) {
+      const f = sim.frame(2);
+      const units = [...sim.tape.values()];
+      assert.equal(f.input, input);
+      assert.equal(f.positiveReturnCells, units.filter(id => id === positive(m.output)).length);
+      assert.equal(f.negativeReturnCells, units.filter(id => id === negative(m.output)).length);
+      if (sim.halted) {
+        assert.equal(f.output, input === 0 ? 0 : -input);
+        assert.equal(f.output, f.positiveReturnCells - f.negativeReturnCells);
+        break;
+      }
+      assert.equal(f.output, null);
+      sawReturnBeforeHalt ||= f.positiveReturnCells + f.negativeReturnCells > 0;
+      assert.ok(sim.steps < 20_000);
+      sim.step();
+    }
+    if (input !== 0) assert.ok(sawReturnBeforeHalt);
+  }
+});
+
+test('cell details identify input, return, work, copy marks and boundaries by their symbols', () => {
+  const m = compile('def main(work):\n    total = work\n    return total');
+  const temp = m.registers.findIndex(r => r.internal && r.name === 'work');
+  const local = m.registers.findIndex(r => r.name === 'total');
+  assert.equal(displaySymbol(m, negative(m.input)).kind, 'input');
+  assert.match(cellMeaning(m, negative(m.input)), /−1 to work, the input parameter/);
+  assert.match(cellMeaning(m, positive(m.output)), /1 to the value returned at halt/);
+  assert.match(cellMeaning(m, negative(temp)), /temporary storage/);
+  assert.match(cellMeaning(m, positive(local)), /program variable total/);
+  assert.match(cellMeaning(m, 0), /Blank/);
+  assert.match(cellMeaning(m, 1), /head starts here/);
+  assert.match(cellMeaning(m, 2), /Right boundary/);
+  assert.match(cellMeaning(m, 3), /positive unit marked/);
+  assert.match(cellMeaning(m, 4), /negative unit marked/);
 });

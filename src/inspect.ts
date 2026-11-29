@@ -7,9 +7,25 @@ type RulePosition = { state: number; read: number };
 export const escape = (s: string) => s.replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]!);
 const dir = ['Left', 'Stay', 'Right'];
 export function displaySymbol(m: Machine, id: number) {
-  if (id < 5) return { glyph: ['□', '⊢', '⊣', '·', '·'][id], name: ['', '', '', 'mark+', 'mark−'][id] };
-  const reg = m.registers[Math.floor((id - 5) / 2)];
-  return { glyph: (id - 5) % 2 === 0 ? '1' : '−1', name: reg.internal ? '[' + reg.name + ']' : reg.name };
+  if (id < 5) return { glyph: ['□', '⊢', '⊣', '·', '·'][id], name: ['', '', '', 'mark+', 'mark−'][id],
+    kind: id === 0 ? 'blank' : id < 3 ? 'boundary' : 'mark' };
+  const index = Math.floor((id - 5) / 2), reg = m.registers[index];
+  return { glyph: (id - 5) % 2 === 0 ? '1' : '−1', name: reg.internal ? '[' + reg.name + ']' : reg.name,
+    kind: index === m.input ? 'input' : index === m.output ? 'return' : reg.internal ? 'temporary' : 'local' };
+}
+
+export function cellMeaning(m: Machine, id: number) {
+  const { glyph, name, kind } = displaySymbol(m, id);
+  switch (kind) {
+    case 'blank': return 'Blank cell. It holds no units.';
+    case 'boundary': return id === 1 ? 'Left boundary of working storage. The head starts here.'
+      : 'Right boundary of working storage. It moves as the machine makes room.';
+    case 'mark': return 'A ' + (id === 3 ? 'positive' : 'negative') + ' unit marked while the machine copies it.';
+    case 'input': return 'Contributes ' + glyph + ' to ' + name + ', the input parameter.';
+    case 'return': return 'Contributes ' + glyph + ' to the value returned at halt.';
+    case 'temporary': return 'Contributes ' + glyph + ' to ' + name + ', temporary storage used while the program runs.';
+    default: return 'Contributes ' + glyph + ' to the program variable ' + name + '.';
+  }
 }
 function symbol(m: Machine, id: number) {
   const { glyph, name } = displaySymbol(m, id);
