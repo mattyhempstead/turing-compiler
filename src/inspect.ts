@@ -2,6 +2,8 @@ import type { Machine, Rule } from './compiler.ts';
 import type { Frame } from './machine.ts';
 
 export type Tab = 'diagram' | 'table' | 'trace';
+export const rulesPerPage = 25;
+type RulePosition = { state: number; read: number };
 export const escape = (s: string) => s.replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]!);
 const dir = ['Left', 'Stay', 'Right'];
 export function displaySymbol(m: Machine, id: number) {
@@ -22,10 +24,28 @@ const empty = (message: string) => '<div class="empty">' + message + '</div>';
 
 export function inspectorIndex(m: Machine) {
   const incoming: Map<number, number>[] = m.states.map(() => new Map());
+  const pages: RulePosition[] = [];
+  let count = 0;
   m.states.forEach((s, from) => s.rules.forEach((r, read) => {
-    if (r && r[2] !== from && !incoming[r[2]].has(from)) incoming[r[2]].set(from, read);
+    if (!r) return;
+    if (count % rulesPerPage === 0) pages.push({ state: from, read });
+    count++;
+    if (r[2] !== from && !incoming[r[2]].has(from)) incoming[r[2]].set(from, read);
   }));
-  return incoming;
+  return { incoming, pages };
+}
+
+export function pageRules(m: Machine, start?: RulePosition) {
+  const result: RulePosition[] = [];
+  if (!start) return result;
+  for (let state = start.state; state < m.states.length; state++) {
+    const rules = m.states[state].rules;
+    for (let read = state === start.state ? start.read : 0; read < rules.length; read++) {
+      if (rules[read]) result.push({ state, read });
+      if (result.length === rulesPerPage) return result;
+    }
+  }
+  return result;
 }
 
 function graph(m: Machine, frame: Frame, focus: number, incoming: Map<number, number>[], compact: boolean) {
@@ -75,8 +95,8 @@ function graph(m: Machine, frame: Frame, focus: number, incoming: Map<number, nu
     <defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path fill="#819071" d="M0 1L9 5L0 9z"/></marker></defs>${edges}${nodes}</svg>`;
 }
 
-export function inspectorView(m: Machine, f: Frame, tab: Tab, focus: number, incoming: Map<number, number>[], compact: boolean) {
-  if (tab === 'diagram') return graph(m, f, focus, incoming, compact);
+export function inspectorView(m: Machine, f: Frame, tab: Tab, focus: number, index: ReturnType<typeof inspectorIndex>, compact: boolean, page?: number) {
+  if (tab === 'diagram') return graph(m, f, focus, index.incoming, compact);
   if (tab === 'trace') {
     if (!f.trace.length) return empty('Step or run the machine to see its recent transitions.');
     return table(['Step', 'State', 'Read', 'Write', 'Move', 'Next state'], f.trace.map(t => {
@@ -84,9 +104,12 @@ export function inspectorView(m: Machine, f: Frame, tab: Tab, focus: number, inc
       return { data: [t.step, 'q' + t.state, symbol(m, t.read), symbol(m, write), dir[move + 1], 'q' + next] };
     }));
   }
-  const rows = m.states[focus].rules.flatMap((r, read) => r ? [{
-    data: ['q' + focus, symbol(m, read), symbol(m, r[0]), dir[r[1] + 1], 'q' + r[2]],
-    current: focus === f.state && read === f.read
-  }] : []);
+  const positions = page !== undefined ? pageRules(m, index.pages[page])
+    : m.states[focus].rules.flatMap((rule, read) => rule ? [{ state: focus, read }] : []);
+  const rows = positions.map(({ state, read }) => {
+    const [write, move, next] = m.states[state].rules[read]!;
+    return { data: ['q' + state, symbol(m, read), symbol(m, write), dir[move + 1], 'q' + next],
+      current: state === f.state && read === f.read };
+  });
   return rows.length ? table(['State', 'Read', 'Write', 'Move', 'Next state'], rows) : empty('The machine halts in this state.');
 }

@@ -4,6 +4,7 @@ import test from 'node:test';
 import { compile } from '../src/compiler.ts';
 import { Simulator, exportMachine } from '../src/machine.ts';
 import { examples } from '../src/examples.ts';
+import { inspectorIndex, pageRules, rulesPerPage } from '../src/inspect.ts';
 
 function simulate(machine, input) {
   const sim = new Simulator(machine, input);
@@ -81,4 +82,33 @@ test('an infinite loop remains independently steppable, and reset starts cleanly
   assert.equal(sim.frame().trace.length, 40);
   assert.equal(new Simulator(m, -2).steps, 0);
   assert.throws(() => new Simulator(m, 1.5));
+});
+
+test('changing tape zoom reveals real cells and preserves the running or halted machine', () => {
+  const m = compile('def main(n):\n    return 0');
+  const sim = new Simulator(m, -40);
+  for (let i = 0; i < 7; i++) sim.step();
+  const close = sim.frame(), wide = sim.frame(1024);
+  assert.equal(wide.first, sim.head - 1024);
+  assert.equal(wide.cells.length, 2049);
+  assert.equal(wide.cells[1024], wide.read);
+  assert.deepEqual(wide.cells, Array.from({ length: 2049 }, (_, i) => sim.read(wide.first + i)));
+  assert.equal(m.alphabet[wide.cells[40 - wide.first]], 'r0−');
+  assert.equal(m.alphabet[wide.cells[41 - wide.first]], '⊣');
+  assert.deepEqual(sim.frame(), close);
+  while (!sim.halted) sim.step();
+  assert.equal(sim.frame(2).output, 0);
+  assert.equal(sim.frame(1024).steps, sim.steps);
+});
+
+test('pages of transitions cover the entire exported table once, in order', () => {
+  for (const example of examples) {
+    const m = compile(example.source);
+    const { pages } = inspectorIndex(m);
+    const listed = pages.map(start => pageRules(m, start));
+    assert.equal(pages.length, Math.ceil(m.transitions / rulesPerPage));
+    assert.ok(listed.slice(0, -1).every(page => page.length === rulesPerPage));
+    assert.deepEqual(listed.flat().map(({ state, read }) => ['q' + state, m.alphabet[read]]),
+      exportMachine(m).transitions.map(rule => rule.slice(0, 2)));
+  }
 });

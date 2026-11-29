@@ -48,10 +48,10 @@ export class Simulator {
     this.state = next;
     this.steps++;
   }
-  frame(): Frame {
-    const first = this.head - 5;
+  frame(radius = 5): Frame {
+    const first = this.head - radius;
     return { state: this.state, head: this.head, steps: this.steps, first, read: this.read(this.head),
-      cells: Array.from({ length: 11 }, (_, i) => this.read(first + i)), halted: this.halted,
+      cells: Array.from({ length: 2 * radius + 1 }, (_, i) => this.read(first + i)), halted: this.halted,
       output: this.halted ? this.counts[positive(this.machine.output)] - this.counts[negative(this.machine.output)] : null,
       trace: this.trace.slice(this.traceCursor).concat(this.trace.slice(0, this.traceCursor)).reverse() };
   }

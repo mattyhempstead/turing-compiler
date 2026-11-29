@@ -8,11 +8,12 @@ import { python } from '@codemirror/lang-python';
 import { tags } from '@lezer/highlight';
 import type { Machine } from './compiler.ts';
 import { examples } from './examples.ts';
-import { displaySymbol, inspectorIndex, inspectorView } from './inspect.ts';
+import { inspectorIndex, inspectorView, rulesPerPage } from './inspect.ts';
 import type { Tab } from './inspect.ts';
 import { exportMachine } from './machine.ts';
 import type { Frame } from './machine.ts';
 import { icon } from './icons.ts';
+import { setupTapeView } from './tape.ts';
 import type { Command, Update } from './worker.ts';
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -30,13 +31,17 @@ guide.addEventListener('click', e => { if (e.target === guide) {
 } });
 
 let machine: Machine | undefined, frame: Frame | undefined;
-let incoming: Map<number, number>[] = [];
+let index: ReturnType<typeof inspectorIndex> | undefined;
+let rulePage = 0, tableScope = 'all', diagramScope = '';
+const allStates = new Option('All states', 'all');
+const prevRules = el<HTMLButtonElement>('rules-prev'), nextRules = el<HTMLButtonElement>('rules-next');
 let version = 0, running = false, loadingExample = false, invalidInput = false;
 let phase: 'compiling' | 'dirty' | 'ready' | 'error' = 'compiling';
 let tab: Tab = 'diagram', draft: { source: string; input: string } | undefined;
 let lastInspector = '', lastHighlight = '';
 const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
 const send = (cmd: Command) => worker.postMessage(cmd);
+const drawTape = setupTapeView(el('instrument'), radius => send({ type: 'tape-window', radius }));
 
 const highlightLine = StateEffect.define<{ n: number; error: boolean }>();
 const highlight = StateField.define<DecorationSet>({
@@ -81,10 +86,26 @@ function mark(n: number, error = false) {
   editor.dispatch({ effects: highlightLine.of({ n, error }) });
 }
 function clearError() { el('diagnostic').hidden = true; el('diagnostic').textContent = ''; }
+function showTotals(m?: Machine) {
+  el('total-states').textContent = m?.states.length.toLocaleString() ?? '—';
+  el('total-transitions').textContent = m?.transitions.toLocaleString() ?? '—';
+  el('total-symbols').textContent = m?.alphabet.length.toLocaleString() ?? '—';
+  el('machine-stats').textContent = m ? '1 tape · Start q' + m.start + ' · Halt q' + m.halt : 'Deterministic single-tape machine';
+}
+function showScope() {
+  if (tab === 'table') {
+    inspectState.prepend(allStates);
+    inspectState.value = tableScope;
+  } else {
+    allStates.remove();
+    inspectState.value = diagramScope;
+  }
+}
 function clearMachine() {
-  machine = undefined; frame = undefined; running = false; incoming = [];
+  machine = undefined; frame = undefined; running = false; index = undefined;
+  rulePage = 0; tableScope = 'all'; diagramScope = '';
   lastInspector = ''; inspectState.replaceChildren(new Option('Follow tape head', ''));
-  el('machine-stats').textContent = 'Deterministic single-tape machine';
+  showTotals(); showScope();
 }
 function getInput(): number | undefined {
   const raw = input.value.trim();
@@ -140,34 +161,28 @@ download.onclick = () => {
   a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
-const tapeCells = Array.from({ length: 11 }, () => {
-  const cell = document.createElement('div');
-  cell.className = 'cell'; cell.setAttribute('role', 'listitem');
-  cell.innerHTML = '<span class="cell-index"></span><span class="cell-face"><span class="cell-symbol"></span><span class="cell-register"></span></span>';
-  el('tape').append(cell);
-  return { cell, index: cell.children[0], symbol: cell.querySelector('.cell-symbol')!, reg: cell.querySelector('.cell-register')! };
-});
-function drawTape() {
-  tapeCells.forEach(({ cell, index, symbol, reg }, i) => {
-    const id = frame?.cells[i] ?? 0, pos = (frame?.first ?? -5) + i;
-    const data = machine ? displaySymbol(machine, id) : { glyph: '□', name: '' };
-    const active = i === 5 && !!frame;
-    cell.className = 'cell' + (id === 0 ? ' blank' : '') + (active ? ' active' : '');
-    index.textContent = String(pos).replace('-', '−');
-    symbol.textContent = data.glyph; reg.textContent = data.name; reg.toggleAttribute('hidden', !data.name);
-    cell.setAttribute('aria-label', `Cell ${pos}, ${data.glyph} ${data.name}${active ? ', under head' : ''}`);
-  });
-}
 function drawInspector() {
   el('state-select-wrap').hidden = tab === 'trace';
   el('diagram-key').hidden = tab !== 'diagram';
   inspectState.disabled = !machine;
-  const html = machine && frame ? inspectorView(machine, frame, tab, inspectState.value === '' ? frame.state : Number(inspectState.value), incoming, inspector.clientWidth < 560)
+  const all = tab === 'table' && inspectState.value === 'all';
+  el('rule-pager').hidden = !(all && machine);
+  if (all && machine && index) {
+    const start = rulePage * rulesPerPage;
+    const range = (start + 1).toLocaleString() + '–' + Math.min(start + rulesPerPage, machine.transitions).toLocaleString() + ' of ' + machine.transitions.toLocaleString();
+    const label = el('rules-range');
+    if (label.textContent !== range) label.textContent = range;
+    prevRules.disabled = rulePage === 0;
+    nextRules.disabled = rulePage + 1 >= index.pages.length;
+  }
+  const focus = !inspectState.value || all ? frame?.state ?? 0 : Number(inspectState.value);
+  const html = machine && frame && index ? inspectorView(machine, frame, tab, focus, index, inspector.clientWidth < 560, all ? rulePage : undefined)
     : '<div class="empty">Compile a program to inspect its machine.</div>';
   if (lastInspector !== html) { inspector.innerHTML = html; lastInspector = html; }
 }
 function changeTab(value: Tab) {
   tab = value; inspector.scrollTop = 0; inspector.setAttribute('aria-labelledby', 'tab-' + tab);
+  showScope();
   document.querySelectorAll<HTMLButtonElement>('[role=tab]').forEach(b => {
     const selected = b.dataset.tab === tab;
     b.setAttribute('aria-selected', String(selected)); b.tabIndex = selected ? 0 : -1;
@@ -182,10 +197,26 @@ tabs.forEach((b, i) => {
     if (idx >= 0) { e.preventDefault(); tabs[idx].click(); tabs[idx].focus(); }
   };
 });
-inspectState.onchange = drawInspector;
+function inspectScope(scope: string) {
+  tableScope = scope;
+  if (scope !== 'all') diagramScope = scope;
+  rulePage = 0;
+  inspectState.value = scope;
+  inspector.scrollTop = 0;
+  drawInspector();
+}
+inspectState.onchange = () => inspectScope(inspectState.value);
+function turnPage(delta: number) {
+  if (!index) return;
+  rulePage = Math.min(index.pages.length - 1, Math.max(0, rulePage + delta));
+  inspector.scrollTop = 0;
+  drawInspector();
+}
+prevRules.onclick = () => turnPage(-1);
+nextRules.onclick = () => turnPage(1);
 function selectNode(target: EventTarget | null) {
   const node = target instanceof Element ? target.closest<SVGElement>('[data-state]') : null;
-  if (node) { inspectState.value = node.dataset.state!; drawInspector(); }
+  if (node) inspectScope(node.dataset.state!);
 }
 inspector.onclick = e => selectNode(e.target);
 inspector.onkeydown = e => {
@@ -208,23 +239,23 @@ function render() {
   if (run.dataset.label !== playLabel) {
     run.dataset.label = playLabel; run.innerHTML = icon(running ? 'pause' : 'play') + '<span>' + playLabel + '</span>';
   }
-  el('head-position').textContent = 'HEAD @ ' + (frame?.head ?? 0);
   el('state').textContent = frame ? 'q' + frame.state : '—';
   el('steps').textContent = (frame?.steps ?? 0).toLocaleString();
   el('output').textContent = frame?.output != null ? String(frame.output) : '—';
   el('output').classList.toggle('has-output', frame?.output != null);
   if (frame && machine) mark(machine.states[frame.state].line);
-  drawTape(); drawInspector();
+  drawTape(machine, frame); drawInspector();
 }
 worker.onmessage = ({ data }: MessageEvent<Update>) => {
   if (version !== data.version) return;
   switch (data.type) {
     case 'built':
-      machine = data.machine; incoming = inspectorIndex(machine);
+      machine = data.machine; index = inspectorIndex(machine);
       el('param-name').textContent = machine.registers[machine.input].name;
-      el('machine-stats').textContent = machine.states.length.toLocaleString() + ' states · ' + machine.transitions.toLocaleString() + ' transitions · 1 tape';
+      showTotals(machine);
       inspectState.replaceChildren(new Option('Follow tape head', ''));
       for (const [i, state] of machine.states.entries()) inspectState.add(new Option('q' + i + ' · ' + state.label, String(i)));
+      showScope();
       break;
     case 'frame': frame = data.frame; running = data.running; phase = 'ready'; render(); break;
     case 'error':

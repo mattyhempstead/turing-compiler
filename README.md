@@ -4,7 +4,9 @@
 
 A static browser playground for compiling a subset of Python into a deterministic, single-tape Turing machine. Edit a program or select an example, set the integer input, and choose **Compile**. **Step** advances one transition. **Run** and **Pause** control playback. Changing the input resets the tape and reuses the compiled machine.
 
-The state diagram follows the head. Select a state to inspect its rules, open **Trace** for recent moves, or choose **Export JSON** for the full transition table, alphabet, start and halt states, and input and output encoding.
+Use the tape's **−**, **+**, or zoom slider to see between 5 and 2,049 cells centered on the head. **Auto** fits the cell size to your screen. Zoom works during playback and while paused.
+
+The machine inspector shows the total states, transitions, and tape symbols, plus the start and halt states. **Transitions** opens the full rule table. Browse its pages or select a state to see its rules. The state diagram follows the head, **Trace** shows recent moves, and **Export JSON** includes the complete machine and its input and output encoding.
 
 ## Run locally
 

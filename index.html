@@ -39,10 +39,25 @@
       <section class="panel tape-panel" aria-labelledby="tape-title">
         <div class="panel-heading"><div class="panel-title"><span class="title-icon"><i data-icon="tape"></i></span><h2 id="tape-title">Tape visualizer</h2></div>
           <span class="status" id="status" role="status"><span></span><b>Compiling</b></span></div>
-        <div class="instrument" aria-label="Turing machine tape">
-          <div class="instrument-heading"><span><i data-icon="wave"></i>TAPE VIEW</span><span id="head-position">HEAD @ 0</span></div>
-          <div class="tape-viewport"><div id="tape" role="list" aria-label="Tape cells"></div></div>
-          <div class="head-pointer"><span></span>READ / WRITE HEAD</div>
+        <div class="instrument" id="instrument" role="group" aria-label="Turing machine tape">
+          <div class="instrument-heading">
+            <span class="tape-count"><i data-icon="tape"></i><span id="visible-cells">Visible cells</span></span>
+            <div class="zoom-controls" role="group" aria-label="Tape zoom controls">
+              <label for="tape-zoom">Zoom</label>
+              <button type="button" id="zoom-out" aria-label="Zoom out" title="Zoom out">−</button>
+              <input type="range" id="tape-zoom" min="0" step="1" aria-label="Tape zoom">
+              <button type="button" id="zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
+              <button type="button" id="zoom-auto" title="Reset tape zoom to fit this screen" aria-label="Reset tape zoom">Auto</button>
+            </div>
+          </div>
+          <div class="tape-viewport">
+            <div id="tape" role="list" aria-label="Tape cells"></div>
+            <canvas id="tape-overview" role="img" aria-label="Tape overview" hidden></canvas>
+          </div>
+          <div class="tape-axis"><span id="tape-first" title="First visible cell"></span>
+            <div class="head-pointer"><i aria-hidden="true"></i><span id="head-position">Head @ 0</span></div>
+            <span id="tape-last" title="Last visible cell"></span>
+          </div>
         </div>
         <dl class="readouts">
           <div><dt>Current state</dt><dd id="state">—</dd></div>
@@ -60,21 +75,32 @@
           </select><i data-icon="down"></i></div></div>
         </div>
       </section>
-    </div>
-    <section class="panel inspector" aria-labelledby="inspector-title">
-      <div class="panel-heading"><div class="panel-title"><span class="title-icon"><i data-icon="network"></i></span><h2 id="inspector-title">Machine inspector</h2></div>
-        <button class="button outline export" id="export" disabled><i data-icon="download"></i>Export JSON</button></div>
-      <div class="inspector-nav">
-        <div class="tabs" role="tablist" aria-label="Machine inspector views">
-          <button id="tab-diagram" role="tab" data-tab="diagram" aria-selected="true" aria-controls="inspector-view"><i data-icon="network"></i>State diagram</button>
-          <button id="tab-table" role="tab" data-tab="table" aria-selected="false" aria-controls="inspector-view" tabindex="-1"><i data-icon="table"></i>Transitions</button>
-          <button id="tab-trace" role="tab" data-tab="trace" aria-selected="false" aria-controls="inspector-view" tabindex="-1"><i data-icon="activity"></i>Trace</button>
+      <section class="panel inspector" aria-labelledby="inspector-title">
+        <div class="panel-heading"><div class="panel-title"><span class="title-icon"><i data-icon="network"></i></span><h2 id="inspector-title">Machine inspector</h2></div>
+          <button class="button outline export" id="export" disabled><i data-icon="download"></i>Export JSON</button></div>
+        <dl class="machine-totals" aria-label="Compiled machine totals">
+          <div><dt>States</dt><dd id="total-states">—</dd></div>
+          <div><dt>Transitions</dt><dd id="total-transitions">—</dd></div>
+          <div><dt>Tape symbols</dt><dd id="total-symbols">—</dd></div>
+        </dl>
+        <div class="inspector-nav">
+          <div class="tabs" role="tablist" aria-label="Machine inspector views">
+            <button id="tab-diagram" role="tab" data-tab="diagram" aria-selected="true" aria-controls="inspector-view"><i data-icon="network"></i>State diagram</button>
+            <button id="tab-table" role="tab" data-tab="table" aria-selected="false" aria-controls="inspector-view" tabindex="-1"><i data-icon="table"></i>Transitions</button>
+            <button id="tab-trace" role="tab" data-tab="trace" aria-selected="false" aria-controls="inspector-view" tabindex="-1"><i data-icon="activity"></i>Trace</button>
+          </div>
+          <div class="select-wrap state-select" id="state-select-wrap"><i data-icon="target"></i><select aria-label="Inspect state" id="inspect-state"><option value="">Follow tape head</option></select><i data-icon="down"></i></div>
         </div>
-        <div class="select-wrap state-select" id="state-select-wrap"><i data-icon="target"></i><select aria-label="Inspect state" id="inspect-state"><option value="">Follow tape head</option></select><i data-icon="down"></i></div>
-      </div>
-      <div id="inspector-view" role="tabpanel" aria-labelledby="tab-diagram"></div>
-      <div class="inspector-foot"><span id="machine-stats">Deterministic single-tape machine</span><span class="diagram-key" id="diagram-key"><i></i>Active state</span></div>
-    </section>
+        <div id="inspector-view" role="tabpanel" aria-labelledby="tab-diagram"></div>
+        <div class="inspector-foot"><span id="machine-stats">Deterministic single-tape machine</span><span class="diagram-key" id="diagram-key"><i></i>Active state</span>
+          <div class="rule-pager" id="rule-pager" hidden>
+            <button type="button" id="rules-prev" aria-label="Previous page of transitions" title="Previous transitions">‹</button>
+            <span id="rules-range" aria-live="polite"></span>
+            <button type="button" id="rules-next" aria-label="Next page of transitions" title="Next transitions">›</button>
+          </div>
+        </div>
+      </section>
+    </div>
   </main>
   <dialog id="guide"><div class="guide-heading"><div class="panel-title"><span class="title-icon"><i data-icon="book"></i></span><h2>Language guide</h2></div>
     <button class="button icon-only" id="close-guide" aria-label="Close language guide"><i data-icon="close"></i></button></div>
@@ -90,7 +116,8 @@
       <li>All six integer comparisons, integer truth tests, and <code>True</code> or <code>False</code> conditions.</li><li>Nested <code>if</code>, <code>elif</code>, <code>else</code>, <code>while</code>, and <code>for i in range(stop)</code>. A range evaluates its bound once.</li>
       <li>Comments and <code>pass</code>. Assign a variable on every path before reading it.</li></ul>
       <h3>Reading the tape</h3><p>The head reads one symbol, writes one symbol, and moves left, right, or stays. <code>⊢</code> and <code>⊣</code> mark the start and end of working storage. <code>□</code> is blank. Each <code>1</code> or <code>−1</code> is one signed unit of the register named beneath it. Brackets identify internal registers. Dots mark units being copied. Short inputs are easiest to follow.</p>
-      <p>Step advances one transition. The diagram shows neighboring states, the table lists the inspected state's rules, and the trace records the latest 40 moves. Export JSON includes the complete machine and its input and output encoding.</p>
+      <p>Use the tape zoom slider to see up to 2,049 cells around the head. At wide zoom levels, colored bands show written cells. The marker identifies the symbol under the head. Auto restores a comfortable cell size for your screen.</p>
+      <p>The inspector counts the states, transition rules, and distinct tape symbols in the compiled machine. The step counter advances each time a rule executes, even if the machine has used that rule before. Open Transitions to browse every rule or select one state. Follow tape head tracks the current state, and Trace shows the latest 40 moves. Export JSON includes the complete machine and its input and output encoding.</p>
     </div>
   </dialog>
   <script type="module" src="/src/main.ts"></script>
